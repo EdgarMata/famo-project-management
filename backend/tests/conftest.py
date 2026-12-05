@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for backend API testing."""
+"""Shared pytest fixtures for backend API and persistence testing."""
 
 from collections.abc import Iterator
 
@@ -20,19 +20,24 @@ def clear_settings_cache() -> Iterator[None]:
 
 @pytest.fixture()
 def dev_settings() -> Settings:
-    """Return explicit development settings for isolated tests."""
+    """Return explicit isolated development settings (without PostgreSQL configured)."""
     return Settings(
         app_name="FAMO — Gestão de Projetos",
         app_version="0.1.0",
         app_env="development",
         app_debug=False,
         log_level="INFO",
+        postgres_host=None,
+        postgres_db=None,
+        postgres_user=None,
+        postgres_password=None,
+        db_required=None,
     )
 
 
 @pytest.fixture()
 def dev_app(dev_settings: Settings) -> FastAPI:
-    """Create a FastAPI app configured for development."""
+    """Create a FastAPI app configured for isolated development."""
     return create_app(dev_settings)
 
 

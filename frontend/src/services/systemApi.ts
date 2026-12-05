@@ -1,8 +1,8 @@
 /**
- * Minimal native-fetch client for FAMO backend system endpoints (FAM-011A):
+ * Minimal native-fetch client for FAMO backend system endpoints:
  *   - GET /
  *   - GET /health
- *   - GET /ready
+ *   - GET /ready (supports HTTP 200 ready and structured HTTP 503 not_ready)
  */
 
 import { frontendConfig } from './config';
@@ -19,19 +19,22 @@ export interface BackendHealthResponse {
   status: 'ok';
 }
 
+export type DatabaseReadinessState = 'ok' | 'unavailable' | 'not_configured';
+
 export interface BackendReadinessChecks {
   application: 'ok';
   configuration: 'ok';
+  database?: DatabaseReadinessState | string;
 }
 
 export interface BackendPendingIntegrations {
-  database: 'not_configured' | string;
+  database?: 'not_configured' | string;
 }
 
 export interface BackendReadinessResponse {
-  status: 'ready';
+  status: 'ready' | 'not_ready';
   checks: BackendReadinessChecks;
-  pending_integrations: BackendPendingIntegrations;
+  pending_integrations?: BackendPendingIntegrations;
 }
 
 export type EndpointErrorKind =
@@ -88,18 +91,24 @@ function isHealthResponse(value: unknown): value is BackendHealthResponse {
 }
 
 function isReadinessResponse(value: unknown): value is BackendReadinessResponse {
-  if (!isRecord(value) || value.status !== 'ready') {
+  if (
+    !isRecord(value) ||
+    (value.status !== 'ready' && value.status !== 'not_ready')
+  ) {
     return false;
   }
   const checks = value.checks;
+  if (
+    !isRecord(checks) ||
+    checks.application !== 'ok' ||
+    checks.configuration !== 'ok'
+  ) {
+    return false;
+  }
+  const hasChecksDb = typeof checks.database === 'string';
   const pending = value.pending_integrations;
-  return (
-    isRecord(checks) &&
-    checks.application === 'ok' &&
-    checks.configuration === 'ok' &&
-    isRecord(pending) &&
-    typeof pending.database === 'string'
-  );
+  const hasPendingDb = isRecord(pending) && typeof pending.database === 'string';
+  return hasChecksDb || hasPendingDb;
 }
 
 function isProxyUnavailablePayload(value: unknown): boolean {
@@ -114,6 +123,7 @@ async function requestTypedEndpoint<T>(
   validator: (value: unknown) => value is T,
   timeoutMs: number,
   fetchImpl: typeof fetch,
+  allowStructured503 = false,
 ): Promise<EndpointResult<T>> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => {
@@ -148,6 +158,21 @@ async function requestTypedEndpoint<T>(
           };
         }
       }
+    }
+
+    // Distinguish structured backend 503 readiness payloads from proxy 502/503/504 errors.
+    if (
+      allowStructured503 &&
+      response.status === 503 &&
+      parsedBody !== null &&
+      validator(parsedBody)
+    ) {
+      return {
+        ok: true,
+        data: parsedBody,
+        httpStatus: response.status,
+        correlationId,
+      };
     }
 
     if (!response.ok) {
@@ -242,6 +267,7 @@ export async function fetchSystemStatus(
       isReadinessResponse,
       timeoutMs,
       fetchImpl,
+      true,
     ),
   ]);
 

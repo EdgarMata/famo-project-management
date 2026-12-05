@@ -11,20 +11,32 @@ from app.api.routes import system_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers, resolve_correlation_id
 from app.core.logging import configure_logging
+from app.db.engine import create_db_engine
+from app.db.session import create_session_factory
 
 logger = logging.getLogger("app.http")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Create and configure a FastAPI instance."""
+    """Create and configure a FastAPI instance with optional PostgreSQL engine."""
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings)
 
+    db_engine = create_db_engine(resolved_settings)
+    session_factory = create_session_factory(db_engine) if db_engine is not None else None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        logger.info("Backend iniciado e pronto a receber pedidos.")
-        yield
-        logger.info("Backend a encerrar de forma controlada.")
+        logger.info(
+            "Backend iniciado e pronto a receber pedidos (persistência=%s).",
+            "configurada" if db_engine is not None else "não_configurada",
+        )
+        try:
+            yield
+        finally:
+            if db_engine is not None:
+                db_engine.dispose()
+            logger.info("Backend a encerrar de forma controlada.")
 
     docs_url = "/docs" if resolved_settings.is_openapi_enabled else None
     openapi_url = "/openapi.json" if resolved_settings.is_openapi_enabled else None
@@ -39,6 +51,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
+    application.state.db_engine = db_engine
+    application.state.session_factory = session_factory
 
     @application.middleware("http")
     async def correlation_and_logging_middleware(

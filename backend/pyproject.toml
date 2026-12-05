@@ -4,9 +4,12 @@ version = "0.1.0"
 description = "Backend API para a plataforma interna FAMO — Gestão de Projetos"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "alembic==1.20.1",
     "fastapi==0.165.1",
+    "psycopg[binary]==3.3.9",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
+    "SQLAlchemy==2.1.10",
     "uvicorn==0.55.0",
 ]
 

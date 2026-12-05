@@ -43,12 +43,21 @@ function deriveBackendSummary(
     return { label: 'Sem leitura', tone: 'neutral', errorMessage: null };
   }
 
-  const results = [snapshot.root, snapshot.health, snapshot.ready];
-  if (results.every((r) => r.ok)) {
+  const coreReachable = snapshot.root.ok && snapshot.health.ok;
+  if (coreReachable && snapshot.ready.ok) {
+    if (snapshot.ready.data.status === 'not_ready') {
+      return {
+        label: 'Operacional (degradado)',
+        tone: 'warn',
+        errorMessage: null,
+      };
+    }
     return { label: 'Operacional', tone: 'ok', errorMessage: null };
   }
 
-  const firstFailure = results.find((r) => !r.ok);
+  const firstFailure = [snapshot.root, snapshot.health, snapshot.ready].find(
+    (r) => !r.ok,
+  );
   if (!firstFailure || firstFailure.ok) {
     return { label: 'Indeterminado', tone: 'warn', errorMessage: null };
   }
@@ -81,13 +90,36 @@ function deriveDatabaseStatus(
     };
   }
 
-  const dbValue = snapshot.ready.data.pending_integrations.database;
+  const dbValue =
+    snapshot.ready.data.checks.database ??
+    snapshot.ready.data.pending_integrations?.database ??
+    'unknown';
+
+  if (dbValue === 'ok') {
+    return {
+      label: 'Operacional',
+      tone: 'ok',
+      detail: 'Ligação PostgreSQL verificada em tempo real através do endpoint /ready.',
+      rawValue: dbValue,
+    };
+  }
+
+  if (dbValue === 'unavailable') {
+    return {
+      label: 'Indisponível',
+      tone: 'error',
+      detail:
+        'PostgreSQL está configurado mas temporariamente inacessível (/ready devolveu HTTP 503).',
+      rawValue: dbValue,
+    };
+  }
+
   if (dbValue === 'not_configured') {
     return {
       label: 'Não configurada',
       tone: 'warn',
       detail:
-        'O endpoint /ready reporta database="not_configured". Integração PostgreSQL prevista em FAM-011C.',
+        'O endpoint /ready reporta database="not_configured". Sem ligação PostgreSQL configurada neste ambiente.',
       rawValue: dbValue,
     };
   }
@@ -225,7 +257,7 @@ export function SystemStatusPanel({ apiOptions }: SystemStatusPanelProps) {
             </span>
           </div>
           <dl className="kv-list">
-            <dt>Motor previsto</dt>
+            <dt>Motor</dt>
             <dd>PostgreSQL (D01)</dd>
             <dt>Estado (/ready)</dt>
             <dd>{databaseStatus.rawValue}</dd>

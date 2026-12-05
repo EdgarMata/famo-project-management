@@ -35,12 +35,12 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Estado atual do desenvolvimento
 
-- **Fase atual:** Fundação do backend (`FAM-011A`, integrada em `main`) e fundação do frontend (`FAM-011B`, em branch de trabalho `feat/fam-011b-frontend-foundation`) concluídas; `FAM-011` permanece incompleta até à conclusão de `FAM-011C` (PostgreSQL/SQLAlchemy/Alembic) e `FAM-011D` (Docker Compose completo).
+- **Fase atual:** Fundação do backend (`FAM-011A`, integrada em `main`), fundação do frontend (`FAM-011B`, validação visual manual aprovada pelo Product Owner e integrada em `main` em `2e63588`) e fundação de persistência PostgreSQL (`FAM-011C`, em branch `feat/fam-011c-persistence-foundation`) concluídas; `FAM-011` permanece incompleta até `FAM-011D` (Docker Compose completo).
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
 - **Aplicação:**
-  - **Backend (`FAM-011A`):** API FastAPI em container (`Python 3.13.18`, `GET /`, `GET /health`, `GET /ready`, `/docs`, `/openapi.json`, configuração tipada, logging JSON estruturado e 13 testes `pytest`).
-  - **Frontend (`FAM-011B`):** SPA React `19.3.1` + TypeScript `5.9.3` (strict) + Vite `8.4.1` em container (`Node v24.23.0`), com design tokens (`#0e2b22`, `#0e5a43`, `#eef1ee`), fontes locais IBM Plex Sans e IBM Plex Mono (`SIL OFL-1.1`), temas claro/escuro persistidos, App Shell responsivo, cliente API `fetch` nativo via proxy same-origin (`/api/system`), painel de estado real (com base de dados explicitamente «Não configurada») e 10 testes `Vitest`/Testing Library.
-- **Pendências prioritárias antes da produção:** validação visual manual de `FAM-011B` pelo Product Owner antes de integrar em `main`, conclusão de `FAM-011C` e `FAM-011D`, aprovação do repositório remoto (`FAM-005`/`FAM-010B`), monitorização do espaço livre em `C:`, recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
+  - **Backend (`FAM-011A` + `FAM-011C`):** API FastAPI em container (`Python 3.13.18`) com camada de persistência síncrona **SQLAlchemy `2.1.10` + Psycopg `3.3.9` + Alembic `1.20.1`** sobre **PostgreSQL `16.16`**, gestão explícita de sessões/transações, verificação real `/ready` (`SELECT 1`, HTTP 200/503), `/health` independente da BD e 22 testes `pytest` (unitários + integração real PostgreSQL/Alembic).
+  - **Frontend (`FAM-011B` + `FAM-011C`):** SPA React `19.3.1` + TypeScript `5.9.3` (strict) + Vite `8.4.1` em container (`Node v24.23.0`), com design tokens (`#0e2b22`, `#0e5a43`, `#eef1ee`), fontes locais IBM Plex Sans/Mono (`SIL OFL-1.1`), temas claro/escuro persistidos, App Shell responsivo, cliente `fetch` same-origin (`/api/system`) suportando todos os estados reais de BD (operacional, indisponível via 503 estruturado, não configurada e indeterminada) e 12 testes `Vitest`/Testing Library.
+- **Pendências prioritárias antes da produção:** conclusão de `FAM-011D` (Docker Compose definitivo), aprovação do repositório remoto (`FAM-005`/`FAM-010B`), monitorização do espaço livre em `C:`, recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
 
 ---
 
@@ -143,4 +143,46 @@ docker run --rm --name famo-frontend-tmp --network famo-dev-tmp \
 
 *(Após terminar a validação manual, remover o container e a rede temporários: `docker stop famo-backend-tmp && docker rm famo-backend-tmp && docker network rm famo-dev-tmp`.)*
 
-**Limitações atuais:** sem autenticação, sem módulos de negócio, sem PostgreSQL (`FAM-011C`), sem Docker Compose definitivo (`FAM-011D`) e sem logótipo gráfico proprietário da FAMO (utiliza designação textual `FAMO`).
+**Limitações atuais:** sem autenticação, sem módulos de negócio, sem Docker Compose definitivo (`FAM-011D`) e sem logótipo gráfico proprietário da FAMO (utiliza designação textual `FAMO`).
+
+### Persistência PostgreSQL, SQLAlchemy e Alembic (`FAM-011C`)
+
+**Versões fixadas:**
+
+- **PostgreSQL:** `16.16` via `postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` (`PGDATA=/var/lib/postgresql/data`, `UTF-8`, `UTC`, sem porta publicada no anfitrião).
+- **Backend:** `SQLAlchemy==2.1.10`, `psycopg==3.3.9` (`psycopg-binary==3.3.9`), `alembic==1.20.1`.
+
+**Estratégia de ligações, sessões e transações:**
+
+- **Modelo síncrono (`backend/app/db/`):** SQLAlchemy 2.x síncrono com `psycopg 3` (`postgresql+psycopg://`), escolhido pela simplicidade do MVP, compatibilidade direta com `SELECT ... FOR UPDATE` (`TECHNICAL_ARCHITECTURE.md` §9.2), partilha direta entre API FastAPI (em threadpool), Alembic e futuro worker.
+- **Segurança e robustez:** URL construída com `URL.create(...)` (suporte seguro a caracteres especiais e máscara automática de password via `SecretStr`), `pool_pre_ping=True` (recuperação automática após reinício do PostgreSQL), timeouts limitados (`DB_CONNECT_TIMEOUT_SECONDS`), timezone `UTC` por sessão e utilizador de aplicação dedicado sem privilégios administrativos (`backend/scripts/postgres-init-app-role.sh`).
+- **Sessões e transações:** `create_session_factory` (`autoflush=False`, `expire_on_commit=False`), dependência FastAPI `get_db_session` (rollback em exceção e fecho garantido) e context manager `transactional_session` (fronteira atómica explícita com commit/rollback).
+- **Semântica de saúde:**
+  - `GET /health` — liveness exclusivo do processo da API (`HTTP 200` mesmo se o PostgreSQL parar).
+  - `GET /ready` — executa consulta read-only `SELECT 1` com `statement_timeout` limitado: `HTTP 200` (`database: ok`) quando acessível; `HTTP 503` (`status: not_ready`, `database: unavailable`) quando configurado mas inacessível; `HTTP 200` (`database: not_configured`) apenas em dev/test isolado (`HTTP 503` se `DB_REQUIRED=true` ou `staging`/`production`).
+
+**Migrações Alembic (independentes do arranque da API):**
+
+```bash
+# Aplicar migrações até à revisão mais recente (usando credenciais de aplicação no container)
+docker run --rm --network <rede> \
+  -e POSTGRES_HOST=<host> -e POSTGRES_PORT=5432 \
+  -e POSTGRES_DB=famo_dev -e POSTGRES_USER=famo_app -e POSTGRES_PASSWORD=<password> \
+  famo-backend:0.1.0-runtime alembic upgrade head
+
+# Consultar revisão atual
+docker run --rm --network <rede> \
+  -e POSTGRES_HOST=<host> -e POSTGRES_DB=famo_dev -e POSTGRES_USER=famo_app -e POSTGRES_PASSWORD=<password> \
+  famo-backend:0.1.0-runtime alembic current
+```
+
+*(Nota: `alembic downgrade base` só deve ser executado em bases de dados descartáveis de teste.)*
+
+**Testes de integração PostgreSQL em container:**
+
+```bash
+docker run --rm --network <rede> \
+  -e POSTGRES_HOST=<host> -e POSTGRES_PORT=5432 \
+  -e POSTGRES_DB=famo_dev -e POSTGRES_USER=famo_app -e POSTGRES_PASSWORD=<password> \
+  famo-backend:0.1.0-dev pytest -v
+```

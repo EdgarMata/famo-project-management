@@ -17,13 +17,15 @@ RUN python -m venv /opt/venv \
     && useradd --uid 10001 --gid 10001 --system --no-create-home --shell /usr/sbin/nologin famo
 
 # ------------------------------------------------------------------------------
-# Runtime stage: contains strictly production/runtime dependencies
+# Runtime stage: contains strictly production/runtime dependencies + migrations
 # ------------------------------------------------------------------------------
 FROM base AS runtime
 
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --no-deps -r requirements.lock
 
+COPY --chown=famo:famo alembic.ini ./
+COPY --chown=famo:famo migrations ./migrations
 COPY --chown=famo:famo app ./app
 
 USER famo
