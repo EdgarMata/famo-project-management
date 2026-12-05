@@ -43,9 +43,9 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
 - **Validação manual e qualidade:**
   - **Validação manual `FAM-011D` pelo Product Owner:** aprovada com **7/7 critérios PASS** (aplicação operacional em `http://127.0.0.1:5173`, frontend, backend API e PostgreSQL operacionais, atualização de estado, temas claro/escuro e visibilidade da stack `famo` no Docker Desktop).
-  - **Testes automatizados revalidados em `FAM-011E`:** `22 passed` em `pytest` (incluindo os 4 testes reais PostgreSQL em base descartável), `pip check` sem erros, `typecheck` (0 erros), `lint` (0 erros/avisos) e `12 passed` em `Vitest`.
+- **Testes automatizados e CI local (`FAM-012`):** pipeline automatizado em [`scripts/ci.sh`](scripts/ci.sh) validado de ponta a ponta (`PASS` em `~98s` com imagens em cache: validação do repositório/segredos, validação `compose.yaml`, `pip check` + `22 passed` em `pytest` com os 4 testes reais PostgreSQL sem skips inesperados, `npm ls`, `typecheck`, `lint`, `12 passed` em `Vitest` e build de produção); workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) preparado localmente (**execução remota pendente de `FAM-010B`**).
 - **Stack local integrada (`compose.yaml`, projeto `famo`):** PostgreSQL `16.16` (`db`), migrações Alembic one-shot (`migrate`, revisão `20261205_0001`), backend FastAPI com reload em dev (`backend`) e frontend React/Vite com HMR (`frontend`) publicado exclusivamente em `http://127.0.0.1:5173`, com separação de três roles PostgreSQL (`famo_pg_admin`, `famo_migrator` e `famo_app` sem privilégio `CREATE` em `public`).
-- **Próximas tarefas previstas:** preparação de CI/qualidade local (`FAM-012`), autenticação e sessões (`FAM-013`), permissões e auditoria base (`FAM-014`), evolução da interface base e modo terminal (`FAM-015`) e cadastro da estrutura fabril (`FAM-016`), em paralelo com aprovações de repositório remoto (`FAM-010B`/`FAM-005`), amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e infraestrutura TI/piloto (`FAM-001`, `FAM-004`–`FAM-006`). O registo de dívida técnica encontra-se em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+- **Próximas tarefas previstas:** autenticação e sessões (`FAM-013`), permissões e auditoria base (`FAM-014`), evolução da interface base e modo terminal (`FAM-015`) e cadastro da estrutura fabril (`FAM-016`), além da ativação do repositório remoto privado e execução remota do GitHub Actions (`FAM-010B`/`FAM-005`), amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e infraestrutura TI/piloto (`FAM-001`, `FAM-004`–`FAM-006`). O registo de dívida técnica encontra-se em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
@@ -160,17 +160,32 @@ docker compose run --rm migrate alembic upgrade head
 docker compose run --rm migrate alembic current
 ```
 
-### 5. Testes automatizados (em base descartável, sem tocar em `famo_pgdata`)
+### 5. CI local e testes automatizados (`scripts/ci.sh` — `FAM-012`)
+
+O processo centralizado de qualidade corre sequencialmente em containers Docker através de [`scripts/ci.sh`](scripts/ci.sh), sem exigir working tree limpa, sem criar `node_modules/` ou `.venv/` no WSL e sem afetar a stack permanente `famo` nem os seus volumes.
 
 ```bash
-# Frontend: typecheck, lint, 12 testes Vitest e consistência de dependências
-docker run --rm famo-frontend:0.1.0-dev sh -c "npm run typecheck && npm run lint && npm run test && npm ls --depth=0"
+# Execução completa (obrigatória antes de integrar em main)
+./scripts/ci.sh
 
-# Backend (unitários rápidos + pip check)
-docker run --rm famo-backend:0.1.0-dev sh -c "pip check && pytest -v"
+# Validação focada durante o desenvolvimento
+./scripts/ci.sh --backend
+./scripts/ci.sh --frontend
+
+# Ajuda e opções suportadas
+./scripts/ci.sh --help
 ```
 
-*(Os testes de integração PostgreSQL completos — 22 `pytest` — devem correr sempre contra uma instância PostgreSQL descartável dedicada, nunca contra o volume persistente `famo_pgdata`.)*
+- **Pré-requisitos:** Bash, Docker Engine, Docker Compose, Git e Python 3 com `PyYAML` (sem instalar Python de projeto nem Node.js no anfitrião).
+- **Etapas executadas no modo completo:**
+  1. **Validação do repositório (`~0s`):** ficheiros essenciais, ausência de `node_modules`/`.venv` no anfitrião, `git diff --check` / `--cached --check`, regras `.gitignore`, ausência de ficheiros proibidos no índice/Git (preservando `.env.example` e `fixtures/synthetic/`), pesquisa defensiva de padrões conhecidos de segredos sem imprimir conteúdos e validação estrutural de [`.github/workflows/ci.yml`](.github/workflows/ci.yml). *(A pesquisa por padrões é uma defesa base e não substitui revisão nem garantia absoluta.)*
+  2. **Validação Docker Compose (`~2s`):** verificação fail-fast sem `.env`, validação `docker compose config -q` com credenciais sintéticas temporárias (sem imprimir segredos) e verificação estrutural dos serviços, isolamento de portas (`127.0.0.1` apenas no `frontend`), rede interna `famo_db_net` e condições `depends_on`.
+  3. **Backend CI (`~56s` em cache):** `pip check` e suite `pytest` completa contra uma instância PostgreSQL 16 descartável (rede `--internal`, volume descartável dedicado, credenciais sintéticas efémeras e zero portas publicadas), com validação JUnit que falha imediatamente caso algum teste obrigatório de integração PostgreSQL seja `skipped` ou haja skips inesperados.
+  4. **Frontend CI (`~40s` em cache):** `npm ls --depth=0`, `npm run typecheck`, `npm run lint`, `npm run test` (Vitest com `--pool=threads --no-file-parallelism --maxWorkers=1` para estabilidade em HDD) e `npm run build` (bundle de produção em `tmpfs` `/app/dist`).
+- **Estratégia de builds e cache:** cada etapa verifica o hash SHA-256 dos ficheiros de dependências (`Dockerfile` + lockfiles) contra a etiqueta `famo.ci.deps_sha256` da imagem local (`famo-backend:0.1.0-dev` / `famo-frontend:0.1.0-dev`). Quando apenas o código fonte muda, as imagens são reutilizadas instantaneamente e o código atual do workspace é montado em modo read-only; quando um `Dockerfile` ou lockfile muda, o script reconstrói automaticamente a imagem com cache BuildKit (executando `pip install` ou `npm ci` sem `--legacy-peer-deps`).
+- **Gestão de recursos temporários e falhas:** todos os containers, volumes e redes descartáveis recebem as etiquetas `famo.ci.managed=true` e `famo.ci.run_id=<id>`, sendo removidos automaticamente por `trap cleanup EXIT INT TERM` (em sucesso, falha, timeout ou interrupção), sem nunca executar `docker prune` nem tocar em `famo_famo_*`, `.env` ou `ollama`. Qualquer falha produz código de saída diferente de zero.
+- **Tempos observados (estação local com Docker em HDD `D:`):** execução completa com cache `~98s` (`repo: 0s`, `compose: 2s`, `backend: 56s`, `frontend: 40s`); primeira etiquetagem/rebuild em cache `~100–120s` por imagem.
+- **GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** preparado e validado estruturalmente para `pull_request` e `push` em `main` com `permissions: contents: read`, reutilizando diretamente `./scripts/ci.sh`. **Execução remota pendente de `FAM-010B`** (repositório privado ainda não autorizado; sem deployment nem GHCR).
 
 ### 6. Recuperação perante indisponibilidade da base de dados
 

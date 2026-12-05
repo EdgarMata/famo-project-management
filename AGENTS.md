@@ -30,7 +30,12 @@ Estas instruções aplicam-se de forma permanente a qualquer agente de desenvolv
   - Conteúdo técnico de revisões é imutável a partir da aprovação (`approved`), independentemente de já ter sido libertado; alterações posteriores exigem nova revisão (**D07**).
 - **Execução containerizada:** Utilizar Python e Node.js principalmente em containers no ambiente local (**D08**).
 - **Reprodutibilidade:** Garantir versões fixadas e reproduzíveis das dependências e imagens base (lockfiles versionados).
-- **Qualidade e testes:** Implementar testes automatizados adequados para todas as alterações funcionais; **nunca ocultar, ignorar ou mascarar falhas de testes**.
+- **Qualidade, testes e CI centralizado (`./scripts/ci.sh`):**
+  - Implementar testes automatizados adequados para todas as alterações funcionais; **nunca ocultar, ignorar ou mascarar falhas de testes**.
+  - Durante a implementação, validar de forma focada com `./scripts/ci.sh --backend` ou `./scripts/ci.sh --frontend` (ver detalhes operacionais em `README.md`).
+  - Antes de qualquer integração na branch `main`, executar obrigatoriamente a validação completa com `./scripts/ci.sh`.
+  - Identificar e fundamentar explicitamente quaisquer testes `skipped`; qualquer skip inesperado dos testes obrigatórios de integração PostgreSQL constitui falha de CI.
+  - Reportar sempre o resultado real obtido no CI no relatório final da tarefa.
 - **Disciplina de alterações:** Evitar alterações fora do âmbito da tarefa atual e não introduzir dependências desnecessárias.
 
 ---

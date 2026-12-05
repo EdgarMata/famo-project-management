@@ -1,0 +1,43 @@
+# ==============================================================================
+# FAMO — Gestão de Projetos — GitHub Actions CI Workflow (FAM-012)
+# ==============================================================================
+# Estado: preparado localmente em FAM-012; execução remota pendente de FAM-010B
+# (aprovação e criação do repositório privado da FAMO).
+# Sem deployment, sem publicação de imagens/GHCR e sem segredos reais.
+
+name: FAMO CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: famo-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gates:
+    name: Repository, Compose, Backend & Frontend CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # Nota FAM-012: fixado na tag oficial v4 sem inventar hashes de commit;
+      # ao ativar o repositório remoto em FAM-010B, fixar pelo SHA imutável verificado.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Docker & Docker Compose availability
+        run: |
+          docker version
+          docker compose version
+
+      - name: Run centralized FAMO CI pipeline (Repo, Compose, Backend PG, Frontend)
+        run: ./scripts/ci.sh

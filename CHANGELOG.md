@@ -5,7 +5,19 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0
 
 ## [Unreleased]
 
-- Próximas tarefas planeadas no marco `M1`: `FAM-012` (testes e CI/CD), `FAM-013` (autenticação), `FAM-014` (permissões e auditoria), `FAM-015` (interface base), `FAM-016` (estrutura fabril) e `FAM-017` (staging e backups), além de `FAM-010B` (repositório remoto privado) e aprovações `M0`.
+### Adicionado
+
+- **FAM-012 (2026-12-05 — componente local concluída; execução remota pendente de `FAM-010B`):**
+  - Criado o script central de CI local [`scripts/ci.sh`](scripts/ci.sh) com modos `./scripts/ci.sh` (completo), `--backend`, `--frontend` e `--help`, executando sequencialmente: validação do repositório/whitespace/regras `.gitignore`/padrões conhecidos de segredos, validação de [`compose.yaml`](compose.yaml) com credenciais sintéticas temporárias, Backend CI (`pip check` + `pytest` completo contra PostgreSQL 16 descartável em rede interna e volume descartável, com proteção JUnit contra skips inesperados nos testes de integração) e Frontend CI (`npm ls`, `typecheck`, `lint`, `Vitest` sequencial e build de produção em `tmpfs`), testando sempre o código atual do workspace com cache inteligente por hash de `Dockerfile`/lockfiles e limpeza segura por etiquetas `famo.ci.run_id`.
+  - Criado e validado estruturalmente o workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`pull_request` e `push` em `main`, `permissions: contents: read`, timeout explícito, reutilização de `./scripts/ci.sh`), **ainda não executado remotamente por depender de `FAM-010B`**.
+
+### Alterado
+
+- **FAM-012 (2026-12-05):** Atualizados [`AGENTS.md`](AGENTS.md), [`README.md`](README.md), [`CHANGELOG.md`](CHANGELOG.md) e [`docs/ROADMAP.md`](docs/ROADMAP.md) para integrar o processo centralizado `./scripts/ci.sh` no método de desenvolvimento e documentar a distinção entre CI local validado e GitHub Actions remoto pendente.
+
+### Notas
+
+- Próximas tarefas planeadas no marco `M1`: `FAM-013` (autenticação), `FAM-014` (permissões e auditoria), `FAM-015` (interface base), `FAM-016` (estrutura fabril) e `FAM-017` (staging e backups), além de `FAM-010B` (repositório remoto privado e ativação remota de `FAM-012`) e aprovações `M0`. O marco `M1` permanece em curso.
 
 ## [0.0.1] — 2026-12-05 (Baseline Técnica da Fundação)
 
