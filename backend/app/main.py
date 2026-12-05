@@ -1,0 +1,73 @@
+"""FastAPI application factory and ASGI entrypoint."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+import logging
+import time
+
+from fastapi import FastAPI, Request, Response
+
+from app.api.routes import system_router
+from app.core.config import Settings, get_settings
+from app.core.errors import register_exception_handlers, resolve_correlation_id
+from app.core.logging import configure_logging
+
+logger = logging.getLogger("app.http")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure a FastAPI instance."""
+    resolved_settings = settings or get_settings()
+    configure_logging(resolved_settings)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        logger.info("Backend iniciado e pronto a receber pedidos.")
+        yield
+        logger.info("Backend a encerrar de forma controlada.")
+
+    docs_url = "/docs" if resolved_settings.is_openapi_enabled else None
+    openapi_url = "/openapi.json" if resolved_settings.is_openapi_enabled else None
+
+    application = FastAPI(
+        title=resolved_settings.app_name,
+        version=resolved_settings.app_version,
+        debug=resolved_settings.app_debug,
+        docs_url=docs_url,
+        redoc_url=None,
+        openapi_url=openapi_url,
+        lifespan=lifespan,
+    )
+    application.state.settings = resolved_settings
+
+    @application.middleware("http")
+    async def correlation_and_logging_middleware(
+        request: Request,
+        call_next,
+    ) -> Response:
+        correlation_id = resolve_correlation_id(request.headers.get("X-Correlation-ID"))
+        request.state.correlation_id = correlation_id
+        started_at = time.perf_counter()
+
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+        response.headers["X-Correlation-ID"] = correlation_id
+
+        logger.info(
+            "Pedido HTTP concluído",
+            extra={
+                "correlation_id": correlation_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": response.status_code,
+                "duration_ms": duration_ms,
+            },
+        )
+        return response
+
+    register_exception_handlers(application)
+    application.include_router(system_router)
+    return application
+
+
+app = create_app()

@@ -1,0 +1,23 @@
+[project]
+name = "famo-backend"
+version = "0.1.0"
+description = "Backend API para a plataforma interna FAMO — Gestão de Projetos"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi==0.165.1",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "uvicorn==0.55.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx==0.29.0",
+    "pytest==9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+cache_dir = "/tmp/pytest_cache"
+addopts = "-ra -q"

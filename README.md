@@ -35,10 +35,10 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Estado atual do desenvolvimento
 
-- **Fase atual:** Preparação de governação e repositório local (`FAM-010A` concluída).
+- **Fase atual:** Fundação do backend FastAPI concluída em branch de trabalho (`FAM-011A`, sem código de negócio nem base de dados ainda integrados).
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
-- **Aplicação:** Ainda sem código frontend, backend, migrações ou containers criados.
-- **Pendências prioritárias antes da produção:** definição de identidade Git do projeto e aprovação do repositório remoto (`FAM-005`/`FAM-010B`), mitigação do espaço livre no disco anfitrião `C:` (identificada em `FAM-000B`), recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
+- **Aplicação:** Backend FastAPI mínimo operacional em container (`GET /`, `GET /health`, `GET /ready`, `/docs`, `/openapi.json`, configuração tipada, logging estruturado e suite `pytest`). Frontend (`FAM-011B`), PostgreSQL (`FAM-011C`) e Docker Compose completo (`FAM-011D`) permanecem pendentes.
+- **Pendências prioritárias antes da produção:** aprovação e criação do repositório remoto (`FAM-005`/`FAM-010B`), conclusão das restantes subtarefas de `FAM-011` (`FAM-011B/C/D`), monitorização do espaço livre no disco anfitrião `C:` (identificada em `FAM-000B`), recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
 
 ---
 
@@ -70,6 +70,34 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Instalação e arranque local
 
-> **Pendente de `FAM-011` (Bootstrap Compose, FastAPI, PostgreSQL e React).**
->
-> Os procedimentos de arranque em containers (`docker compose`), configuração de `.env` local a partir de [`.env.example`](.env.example), migrações iniciais e execução da suite de testes serão documentados nesta secção quando a tarefa `FAM-011` for executada.
+Conforme **D08**, o backend é construído, testado e executado em containers Docker, sem instalar Python ou dependências diretamente no anfitrião WSL. A orquestração completa em Docker Compose (backend, frontend e PostgreSQL) permanece pendente de **`FAM-011D`**.
+
+### Backend (`FAM-011A`)
+
+**1. Construir as imagens Docker (runtime e desenvolvimento/testes):**
+
+```bash
+docker build --target runtime -t famo-backend:0.1.0-runtime ./backend
+docker build --target dev -t famo-backend:0.1.0-dev ./backend
+```
+
+**2. Executar a suite de testes automatizados num container dedicado:**
+
+```bash
+docker run --rm famo-backend:0.1.0-dev pytest -v
+```
+
+**3. Arrancar o backend localmente (porta publicada apenas em `127.0.0.1`):**
+
+```bash
+docker run --rm --name famo-backend-local -p 127.0.0.1:8000:8000 famo-backend:0.1.0-runtime
+```
+
+Endpoints disponíveis em ambiente de desenvolvimento (`APP_ENV=development`):
+
+- `http://127.0.0.1:8000/` — identificação da API (nome, versão, estado e ambiente)
+- `http://127.0.0.1:8000/health` — liveness do processo
+- `http://127.0.0.1:8000/ready` — readiness das dependências implementadas (`database: not_configured` até `FAM-011C`)
+- `http://127.0.0.1:8000/docs` e `http://127.0.0.1:8000/openapi.json` — documentação OpenAPI (desativada por omissão em `APP_ENV=production`, configurável via `OPENAPI_ENABLED`)
+
+Variáveis de ambiente de referência constam em [`.env.example`](.env.example).
