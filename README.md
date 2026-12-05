@@ -35,10 +35,12 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Estado atual do desenvolvimento
 
-- **Fase atual:** Fundação do backend FastAPI concluída em branch de trabalho (`FAM-011A`, sem código de negócio nem base de dados ainda integrados).
+- **Fase atual:** Fundação do backend (`FAM-011A`, integrada em `main`) e fundação do frontend (`FAM-011B`, em branch de trabalho `feat/fam-011b-frontend-foundation`) concluídas; `FAM-011` permanece incompleta até à conclusão de `FAM-011C` (PostgreSQL/SQLAlchemy/Alembic) e `FAM-011D` (Docker Compose completo).
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
-- **Aplicação:** Backend FastAPI mínimo operacional em container (`GET /`, `GET /health`, `GET /ready`, `/docs`, `/openapi.json`, configuração tipada, logging estruturado e suite `pytest`). Frontend (`FAM-011B`), PostgreSQL (`FAM-011C`) e Docker Compose completo (`FAM-011D`) permanecem pendentes.
-- **Pendências prioritárias antes da produção:** aprovação e criação do repositório remoto (`FAM-005`/`FAM-010B`), conclusão das restantes subtarefas de `FAM-011` (`FAM-011B/C/D`), monitorização do espaço livre no disco anfitrião `C:` (identificada em `FAM-000B`), recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
+- **Aplicação:**
+  - **Backend (`FAM-011A`):** API FastAPI em container (`Python 3.13.18`, `GET /`, `GET /health`, `GET /ready`, `/docs`, `/openapi.json`, configuração tipada, logging JSON estruturado e 13 testes `pytest`).
+  - **Frontend (`FAM-011B`):** SPA React `19.3.1` + TypeScript `5.9.3` (strict) + Vite `8.4.1` em container (`Node v24.23.0`), com design tokens (`#0e2b22`, `#0e5a43`, `#eef1ee`), fontes locais IBM Plex Sans e IBM Plex Mono (`SIL OFL-1.1`), temas claro/escuro persistidos, App Shell responsivo, cliente API `fetch` nativo via proxy same-origin (`/api/system`), painel de estado real (com base de dados explicitamente «Não configurada») e 10 testes `Vitest`/Testing Library.
+- **Pendências prioritárias antes da produção:** validação visual manual de `FAM-011B` pelo Product Owner antes de integrar em `main`, conclusão de `FAM-011C` e `FAM-011D`, aprovação do repositório remoto (`FAM-005`/`FAM-010B`), monitorização do espaço livre em `C:`, recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
 
 ---
 
@@ -101,3 +103,44 @@ Endpoints disponíveis em ambiente de desenvolvimento (`APP_ENV=development`):
 - `http://127.0.0.1:8000/docs` e `http://127.0.0.1:8000/openapi.json` — documentação OpenAPI (desativada por omissão em `APP_ENV=production`, configurável via `OPENAPI_ENABLED`)
 
 Variáveis de ambiente de referência constam em [`.env.example`](.env.example).
+
+### Frontend (`FAM-011B`)
+
+**Versões principais (fixadas em `frontend/package-lock.json` sobre `node:24-alpine` — Node `v24.23.0` / npm `11.21.3`):**
+
+- React `19.3.1`, React DOM `19.3.1`, TypeScript `5.9.3` (`strict`), Vite `8.4.1`, Vitest `5.1.2`, Testing Library React `16.3.3`, ESLint `10.16.0`, `@fontsource/ibm-plex-sans` `5.3.0` e `@fontsource/ibm-plex-mono` `5.3.0` (licença SIL OFL-1.1, incluídas localmente no bundle sem pedidos externos em runtime).
+
+**Identidade visual, organização e temas:**
+
+- **Design tokens (`frontend/src/styles/tokens.css`):** cor primária `#0e2b22`, destaque `#0e5a43`, fundo claro `#eef1ee`, tipografia `IBM Plex Sans` e `IBM Plex Mono`, alvos táteis mínimos de `44px` e foco visível para teclado e terminais Ubuntu touchscreen.
+- **Política de temas (`frontend/src/app/theme.tsx`):** respeita `prefers-color-scheme` inicialmente, permite alternância manual claro/escuro no cabeçalho e persiste a escolha em `localStorage` (`famo-theme`).
+- **Organização da interface:** `AppShell` (cabeçalho com marca textual `FAMO`, navegação com `Visão geral` ativa e módulos futuros claramente marcados como «Em preparação», rodapé interno), `OverviewPage` e `SystemStatusPanel`.
+- **Cliente API (`frontend/src/services/systemApi.ts`):** utiliza `fetch` nativo sobre caminhos relativos same-origin (`VITE_API_SYSTEM_BASE=/api/system`, encaminhado pelo proxy Vite para `VITE_BACKEND_PROXY_TARGET`), tratando `loading`, resposta válida, backend indisponível, timeout, erro HTTP e resposta inválida sem alterar o CORS do backend.
+
+**1. Construir as imagens Docker do frontend (desenvolvimento e build de produção):**
+
+```bash
+docker build --target dev -t famo-frontend:0.1.0-dev ./frontend
+docker build --target build -t famo-frontend:0.1.0-build ./frontend
+```
+
+**2. Executar typecheck, lint e testes Vitest em container dedicado:**
+
+```bash
+docker run --rm famo-frontend:0.1.0-dev sh -c "npm run typecheck && npm run lint && npm run test"
+```
+
+**3. Arrancar frontend e backend em conjunto para validação local (rede isolada temporária, porta publicada apenas em `127.0.0.1:5173`):**
+
+```bash
+docker network create famo-dev-tmp
+docker run -d --name famo-backend-tmp --network famo-dev-tmp famo-backend:0.1.0-runtime
+docker run --rm --name famo-frontend-tmp --network famo-dev-tmp \
+  -p 127.0.0.1:5173:5173 \
+  -e VITE_BACKEND_PROXY_TARGET=http://famo-backend-tmp:8000 \
+  famo-frontend:0.1.0-dev
+```
+
+*(Após terminar a validação manual, remover o container e a rede temporários: `docker stop famo-backend-tmp && docker rm famo-backend-tmp && docker network rm famo-dev-tmp`.)*
+
+**Limitações atuais:** sem autenticação, sem módulos de negócio, sem PostgreSQL (`FAM-011C`), sem Docker Compose definitivo (`FAM-011D`) e sem logótipo gráfico proprietário da FAMO (utiliza designação textual `FAMO`).
