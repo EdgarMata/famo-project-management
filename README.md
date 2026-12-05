@@ -35,12 +35,13 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Estado atual do desenvolvimento
 
-- **Fase atual:** Fundação do backend (`FAM-011A`, integrada em `main`), fundação do frontend (`FAM-011B`, validação visual manual aprovada pelo Product Owner e integrada em `main` em `2e63588`) e fundação de persistência PostgreSQL (`FAM-011C`, em branch `feat/fam-011c-persistence-foundation`) concluídas; `FAM-011` permanece incompleta até `FAM-011D` (Docker Compose completo).
+- **Fase atual:** Fundação do backend (`FAM-011A`, em `main`), fundação do frontend (`FAM-011B`, em `main`), fundação de persistência PostgreSQL (`FAM-011C`, integrada em `main` em `5649924`) e integração Docker Compose local (`FAM-011D`, em branch `feat/fam-011d-compose-integration`) concluídas; `FAM-011` permanece pendente de validação final em **`FAM-011E`**.
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
 - **Aplicação:**
-  - **Backend (`FAM-011A` + `FAM-011C`):** API FastAPI em container (`Python 3.13.18`) com camada de persistência síncrona **SQLAlchemy `2.1.10` + Psycopg `3.3.9` + Alembic `1.20.1`** sobre **PostgreSQL `16.16`**, gestão explícita de sessões/transações, verificação real `/ready` (`SELECT 1`, HTTP 200/503), `/health` independente da BD e 22 testes `pytest` (unitários + integração real PostgreSQL/Alembic).
-  - **Frontend (`FAM-011B` + `FAM-011C`):** SPA React `19.3.1` + TypeScript `5.9.3` (strict) + Vite `8.4.1` em container (`Node v24.23.0`), com design tokens (`#0e2b22`, `#0e5a43`, `#eef1ee`), fontes locais IBM Plex Sans/Mono (`SIL OFL-1.1`), temas claro/escuro persistidos, App Shell responsivo, cliente `fetch` same-origin (`/api/system`) suportando todos os estados reais de BD (operacional, indisponível via 503 estruturado, não configurada e indeterminada) e 12 testes `Vitest`/Testing Library.
-- **Pendências prioritárias antes da produção:** conclusão de `FAM-011D` (Docker Compose definitivo), aprovação do repositório remoto (`FAM-005`/`FAM-010B`), monitorização do espaço livre em `C:`, recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
+  - **Stack local integrada (`compose.yaml`, projeto `famo`):** PostgreSQL `16.16` (`db`), migrações Alembic one-shot (`migrate`), backend FastAPI com reload em dev (`backend`) e frontend React/Vite com HMR (`frontend`) publicado exclusivamente em `http://127.0.0.1:5173`.
+  - **Segurança local de base de dados:** separação de três roles PostgreSQL (`famo_pg_admin` apenas no bootstrap do container `db`, `famo_migrator` não-superutilizador proprietária do esquema para `migrate` e `famo_app` de privilégio mínimo sem `CREATE` em `public` para `backend`).
+  - **Qualidade validada:** 22 testes `pytest` (unitários + integração PostgreSQL real), 12 testes `Vitest`, `typecheck`, `lint`, build de produção, `pip check` e `npm ls`.
+- **Pendências prioritárias antes da produção:** validação final de `FAM-011` (`FAM-011E`), aprovação do repositório remoto (`FAM-005`/`FAM-010B`), monitorização do espaço livre em `C:`, recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto, segurança de produção e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
 
 ---
 
@@ -70,119 +71,110 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ---
 
-## Instalação e arranque local
+## Instalação e arranque local (Docker Compose — `FAM-011D`)
 
-Conforme **D08**, o backend é construído, testado e executado em containers Docker, sem instalar Python ou dependências diretamente no anfitrião WSL. A orquestração completa em Docker Compose (backend, frontend e PostgreSQL) permanece pendente de **`FAM-011D`**.
+Conforme **D02** e **D08**, toda a stack de desenvolvimento corre em containers Docker através de [`compose.yaml`](compose.yaml) (nome de projeto explícito: `famo`), sem instalar Python, Node.js ou PostgreSQL diretamente no anfitrião WSL.
 
-### Backend (`FAM-011A`)
+### Arquitetura da stack local (`compose.yaml`)
 
-**1. Construir as imagens Docker (runtime e desenvolvimento/testes):**
+| Serviço | Imagem / Target | Rede(s) | Portas no anfitrião | Função |
+|---|---|---|---|---|
+| `db` | `postgres:16@sha256:ce811508...` (`16.16`) | `famo_db_net` (interna) | **Nenhuma** | PostgreSQL dedicado (`UTF-8`, `UTC`), healthcheck `pg_isready` + `SELECT 1` com `famo_app` |
+| `migrate` | `famo-backend:0.1.0-runtime` | `famo_db_net` (interna) | **Nenhuma** | Serviço one-shot (`alembic upgrade head`) com role `famo_migrator`; termina com código `0` |
+| `backend` | `famo-backend:0.1.0-runtime` (não-root `famo`) | `famo_app_net`, `famo_db_net` | **Nenhuma** | FastAPI + Uvicorn `--reload` (dev), role `famo_app` sem DDL, `DB_REQUIRED=true`, healthcheck `/health` |
+| `frontend` | `famo-frontend:0.1.0-dev` (não-root `node`) | `famo_app_net` | **`127.0.0.1:5173`** | React + Vite HMR, proxy same-origin `/api/system` → `http://backend:8000` |
 
-```bash
-docker build --target runtime -t famo-backend:0.1.0-runtime ./backend
-docker build --target dev -t famo-backend:0.1.0-dev ./backend
-```
+- **Redes dedicadas:** `famo_app_net` (`frontend` ↔ `backend`) e `famo_db_net` (`internal: true`, `db` ↔ `migrate` ↔ `backend`; o frontend não tem acesso direto ao PostgreSQL).
+- **Volumes dedicados:** `famo_pgdata` (`/var/lib/postgresql/data`), `famo_documents` (`/var/lib/famo/documents`, propriedade `famo:famo` para futuras tarefas de anexos/documentos) e `famo_frontend_node_modules` (`/app/node_modules`, evitando `node_modules/` no WSL).
 
-**2. Executar a suite de testes automatizados num container dedicado:**
-
-```bash
-docker run --rm famo-backend:0.1.0-dev pytest -v
-```
-
-**3. Arrancar o backend localmente (porta publicada apenas em `127.0.0.1`):**
+### 1. Configuração inicial e primeiro arranque
 
 ```bash
-docker run --rm --name famo-backend-local -p 127.0.0.1:8000:8000 famo-backend:0.1.0-runtime
+# 1. Criar `.env` local (ignorado pelo Git) a partir do modelo e substituir todos os placeholders
+cp .env.example .env
+chmod 600 .env
+# Editar .env com credenciais exclusivas de desenvolvimento (nunca reutilizar segredos reais)
+
+# 2. Validar configuração sem expor segredos e construir imagens
+docker compose config -q
+docker compose build
+
+# 3. Arrancar a stack completa (executa initdb, migrações Alembic e inicia backend + frontend)
+docker compose up -d
 ```
 
-Endpoints disponíveis em ambiente de desenvolvimento (`APP_ENV=development`):
+Após o arranque, a aplicação fica disponível em **`http://127.0.0.1:5173`**.
 
-- `http://127.0.0.1:8000/` — identificação da API (nome, versão, estado e ambiente)
-- `http://127.0.0.1:8000/health` — liveness do processo
-- `http://127.0.0.1:8000/ready` — readiness das dependências implementadas (`database: not_configured` até `FAM-011C`)
-- `http://127.0.0.1:8000/docs` e `http://127.0.0.1:8000/openapi.json` — documentação OpenAPI (desativada por omissão em `APP_ENV=production`, configurável via `OPENAPI_ENABLED`)
+> **Credenciais locais vs produção:** O ficheiro `.env` local destina-se exclusivamente ao desenvolvimento na estação local e está excluído do Git (`.gitignore`). Em staging e produção, os segredos serão geridos em cofre corporativo autorizado; a estratégia definitiva de segurança de produção não se encontra ainda finalizada (`AT-V01–V06`).
 
-Variáveis de ambiente de referência constam em [`.env.example`](.env.example).
-
-### Frontend (`FAM-011B`)
-
-**Versões principais (fixadas em `frontend/package-lock.json` sobre `node:24-alpine` — Node `v24.23.0` / npm `11.21.3`):**
-
-- React `19.3.1`, React DOM `19.3.1`, TypeScript `5.9.3` (`strict`), Vite `8.4.1`, Vitest `5.1.2`, Testing Library React `16.3.3`, ESLint `10.16.0`, `@fontsource/ibm-plex-sans` `5.3.0` e `@fontsource/ibm-plex-mono` `5.3.0` (licença SIL OFL-1.1, incluídas localmente no bundle sem pedidos externos em runtime).
-
-**Identidade visual, organização e temas:**
-
-- **Design tokens (`frontend/src/styles/tokens.css`):** cor primária `#0e2b22`, destaque `#0e5a43`, fundo claro `#eef1ee`, tipografia `IBM Plex Sans` e `IBM Plex Mono`, alvos táteis mínimos de `44px` e foco visível para teclado e terminais Ubuntu touchscreen.
-- **Política de temas (`frontend/src/app/theme.tsx`):** respeita `prefers-color-scheme` inicialmente, permite alternância manual claro/escuro no cabeçalho e persiste a escolha em `localStorage` (`famo-theme`).
-- **Organização da interface:** `AppShell` (cabeçalho com marca textual `FAMO`, navegação com `Visão geral` ativa e módulos futuros claramente marcados como «Em preparação», rodapé interno), `OverviewPage` e `SystemStatusPanel`.
-- **Cliente API (`frontend/src/services/systemApi.ts`):** utiliza `fetch` nativo sobre caminhos relativos same-origin (`VITE_API_SYSTEM_BASE=/api/system`, encaminhado pelo proxy Vite para `VITE_BACKEND_PROXY_TARGET`), tratando `loading`, resposta válida, backend indisponível, timeout, erro HTTP e resposta inválida sem alterar o CORS do backend.
-
-**1. Construir as imagens Docker do frontend (desenvolvimento e build de produção):**
+### 2. Operações diárias
 
 ```bash
-docker build --target dev -t famo-frontend:0.1.0-dev ./frontend
-docker build --target build -t famo-frontend:0.1.0-build ./frontend
+# Arranque diário (reutiliza imagens e volumes persistentes existentes)
+docker compose up -d
+
+# Consultar estado dos serviços e healthchecks
+docker compose ps -a
+
+# Consultar logs em tempo real (sem credenciais)
+docker compose logs -f
+docker compose logs -f backend frontend
+
+# Paragem segura (PRESERVA todos os volumes persistentes)
+docker compose down
 ```
 
-**2. Executar typecheck, lint e testes Vitest em container dedicado:**
+> **AVISO CRÍTICO — `docker compose down` vs `docker compose down -v`:**
+> - Use sempre **`docker compose down`** para parar a stack no dia a dia: remove containers e redes temporárias mas **preserva integralmente os volumes persistentes** (`famo_pgdata`, `famo_documents`, `famo_frontend_node_modules`).
+> - **`docker compose down -v` elimina permanentemente todos os volumes da stack (incluindo a base de dados PostgreSQL)** e **não deve ser utilizado** no ambiente persistente de desenvolvimento sem autorização explícita e backup prévio.
+
+### 3. Hot reload e atualização de dependências
+
+- **Backend:** `./backend/app` está montado em `/app/app` com `uvicorn --reload --reload-dir /app/app`. Alterações guardadas no VS Code/WSL recarregam a API automaticamente sem rebuild.
+- **Frontend:** `./frontend/src`, `./frontend/public`, `index.html` e configurações estão montados individualmente, enquanto `/app/node_modules` reside no volume `famo_frontend_node_modules` (nenhum `node_modules/` é criado no WSL). Alterações no código atualizam o Vite automaticamente sem rebuild.
+- **Atualização de dependências Python (`backend/requirements*.lock`):**
+  ```bash
+  docker compose build backend migrate
+  docker build --target dev -t famo-backend:0.1.0-dev ./backend
+  docker compose up -d
+  ```
+- **Atualização de dependências Node.js (`frontend/package-lock.json`):**
+  ```bash
+  docker compose stop frontend
+  docker compose rm -f frontend
+  docker volume rm famo_famo_frontend_node_modules
+  docker compose build frontend
+  docker compose up -d frontend
+  ```
+
+### 4. Migrações Alembic numa stack existente
+
+As migrações correm automaticamente no serviço `migrate` durante `docker compose up -d` e são independentes do arranque da API (nunca executam downgrades automáticos). Para aplicar ou consultar novas migrações numa stack já ativa:
 
 ```bash
-docker run --rm famo-frontend:0.1.0-dev sh -c "npm run typecheck && npm run lint && npm run test"
+docker compose run --rm migrate alembic upgrade head
+docker compose run --rm migrate alembic current
 ```
 
-**3. Arrancar frontend e backend em conjunto para validação local (rede isolada temporária, porta publicada apenas em `127.0.0.1:5173`):**
+### 5. Testes automatizados (em base descartável, sem tocar em `famo_pgdata`)
 
 ```bash
-docker network create famo-dev-tmp
-docker run -d --name famo-backend-tmp --network famo-dev-tmp famo-backend:0.1.0-runtime
-docker run --rm --name famo-frontend-tmp --network famo-dev-tmp \
-  -p 127.0.0.1:5173:5173 \
-  -e VITE_BACKEND_PROXY_TARGET=http://famo-backend-tmp:8000 \
-  famo-frontend:0.1.0-dev
+# Frontend: typecheck, lint, 12 testes Vitest e consistência de dependências
+docker run --rm famo-frontend:0.1.0-dev sh -c "npm run typecheck && npm run lint && npm run test && npm ls --depth=0"
+
+# Backend (unitários rápidos + pip check)
+docker run --rm famo-backend:0.1.0-dev sh -c "pip check && pytest -v"
 ```
 
-*(Após terminar a validação manual, remover o container e a rede temporários: `docker stop famo-backend-tmp && docker rm famo-backend-tmp && docker network rm famo-dev-tmp`.)*
+*(Os testes de integração PostgreSQL completos — 22 `pytest` — devem correr sempre contra uma instância PostgreSQL descartável dedicada, nunca contra o volume persistente `famo_pgdata`.)*
 
-**Limitações atuais:** sem autenticação, sem módulos de negócio, sem Docker Compose definitivo (`FAM-011D`) e sem logótipo gráfico proprietário da FAMO (utiliza designação textual `FAMO`).
+### 6. Recuperação perante indisponibilidade da base de dados
 
-### Persistência PostgreSQL, SQLAlchemy e Alembic (`FAM-011C`)
+- Se o serviço `db` parar temporariamente (`docker compose stop db`), o `backend` mantém-se ativo (`GET /health` → `HTTP 200`), `GET /ready` devolve `HTTP 503` (`database: unavailable`) sem expor credenciais e o `frontend` mantém-se acessível apresentando o estado real.
+- Ao reiniciar `db` (`docker compose start db`), o backend recupera automaticamente a ligação (`pool_pre_ping=True`) e `GET /ready` regressa a `HTTP 200` sem reiniciar o backend.
 
-**Versões fixadas:**
+### Detalhes técnicos das camadas (referência)
 
-- **PostgreSQL:** `16.16` via `postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a` (`PGDATA=/var/lib/postgresql/data`, `UTF-8`, `UTC`, sem porta publicada no anfitrião).
-- **Backend:** `SQLAlchemy==2.1.10`, `psycopg==3.3.9` (`psycopg-binary==3.3.9`), `alembic==1.20.1`.
-
-**Estratégia de ligações, sessões e transações:**
-
-- **Modelo síncrono (`backend/app/db/`):** SQLAlchemy 2.x síncrono com `psycopg 3` (`postgresql+psycopg://`), escolhido pela simplicidade do MVP, compatibilidade direta com `SELECT ... FOR UPDATE` (`TECHNICAL_ARCHITECTURE.md` §9.2), partilha direta entre API FastAPI (em threadpool), Alembic e futuro worker.
-- **Segurança e robustez:** URL construída com `URL.create(...)` (suporte seguro a caracteres especiais e máscara automática de password via `SecretStr`), `pool_pre_ping=True` (recuperação automática após reinício do PostgreSQL), timeouts limitados (`DB_CONNECT_TIMEOUT_SECONDS`), timezone `UTC` por sessão e utilizador de aplicação dedicado sem privilégios administrativos (`backend/scripts/postgres-init-app-role.sh`).
-- **Sessões e transações:** `create_session_factory` (`autoflush=False`, `expire_on_commit=False`), dependência FastAPI `get_db_session` (rollback em exceção e fecho garantido) e context manager `transactional_session` (fronteira atómica explícita com commit/rollback).
-- **Semântica de saúde:**
-  - `GET /health` — liveness exclusivo do processo da API (`HTTP 200` mesmo se o PostgreSQL parar).
-  - `GET /ready` — executa consulta read-only `SELECT 1` com `statement_timeout` limitado: `HTTP 200` (`database: ok`) quando acessível; `HTTP 503` (`status: not_ready`, `database: unavailable`) quando configurado mas inacessível; `HTTP 200` (`database: not_configured`) apenas em dev/test isolado (`HTTP 503` se `DB_REQUIRED=true` ou `staging`/`production`).
-
-**Migrações Alembic (independentes do arranque da API):**
-
-```bash
-# Aplicar migrações até à revisão mais recente (usando credenciais de aplicação no container)
-docker run --rm --network <rede> \
-  -e POSTGRES_HOST=<host> -e POSTGRES_PORT=5432 \
-  -e POSTGRES_DB=famo_dev -e POSTGRES_USER=famo_app -e POSTGRES_PASSWORD=<password> \
-  famo-backend:0.1.0-runtime alembic upgrade head
-
-# Consultar revisão atual
-docker run --rm --network <rede> \
-  -e POSTGRES_HOST=<host> -e POSTGRES_DB=famo_dev -e POSTGRES_USER=famo_app -e POSTGRES_PASSWORD=<password> \
-  famo-backend:0.1.0-runtime alembic current
-```
-
-*(Nota: `alembic downgrade base` só deve ser executado em bases de dados descartáveis de teste.)*
-
-**Testes de integração PostgreSQL em container:**
-
-```bash
-docker run --rm --network <rede> \
-  -e POSTGRES_HOST=<host> -e POSTGRES_PORT=5432 \
-  -e POSTGRES_DB=famo_dev -e POSTGRES_USER=famo_app -e POSTGRES_PASSWORD=<password> \
-  famo-backend:0.1.0-dev pytest -v
-```
+- **Backend (`FAM-011A` + `FAM-011C`):** `Python 3.13.18` (`python:3.13-slim`), `FastAPI 0.165.1`, `SQLAlchemy 2.1.10` (síncrono), `Psycopg 3.3.9`, `Alembic 1.20.1`, utilizador não-root `famo` (UID `10001`). Endpoints: `/` (identificação), `/health` (liveness), `/ready` (readiness real `SELECT 1`), `/docs` e `/openapi.json` (em dev).
+- **Frontend (`FAM-011B` + `FAM-011C`):** `Node v24.23.0` (`node:24-alpine`), `React 19.3.1`, `TypeScript 5.9.3` (`strict`), `Vite 8.4.1`, `Vitest 5.1.2`, `ESLint 10.16.0`, design tokens `#0e2b22` / `#0e5a43` / `#eef1ee`, fontes locais `IBM Plex Sans` e `IBM Plex Mono` (`@fontsource`, SIL OFL-1.1), temas claro/escuro persistidos em `localStorage` (`famo-theme`).
+- **Limitações conhecidas:** sem autenticação (`FAM-013`), sem módulos de negócio (`M2–M4`), sem proxy Nginx/TLS de produção (`FAM-017`/staging), validação visual HMR em browser real pendente de confirmação manual do Product Owner, e tempos de build/inicialização em `D:` condicionados por HDD mecânico.

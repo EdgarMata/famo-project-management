@@ -1,0 +1,181 @@
+# ==============================================================================
+# FAMO — Gestão de Projetos — Local Development Stack (Docker Compose)
+# ==============================================================================
+# Referências: docs/TECHNICAL_ARCHITECTURE.md §15, docs/DECISIONS.md (D01, D02, D08)
+# Pré-requisito: copiar `.env.example` para `.env` (ignorado pelo Git) e preencher
+# as credenciais locais de desenvolvimento antes do primeiro arranque.
+
+name: famo
+
+services:
+  db:
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?Defina POSTGRES_ADMIN_USER no ficheiro .env}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Defina POSTGRES_ADMIN_PASSWORD no ficheiro .env}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+      TZ: UTC
+      PGTZ: UTC
+      FAMO_APP_DB: ${POSTGRES_DB:?Defina POSTGRES_DB no ficheiro .env}
+      FAMO_MIGRATE_USER: ${POSTGRES_MIGRATE_USER:?Defina POSTGRES_MIGRATE_USER no ficheiro .env}
+      FAMO_MIGRATE_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?Defina POSTGRES_MIGRATE_PASSWORD no ficheiro .env}
+      FAMO_APP_USER: ${POSTGRES_USER:?Defina POSTGRES_USER no ficheiro .env}
+      FAMO_APP_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ficheiro .env}
+    volumes:
+      - famo_pgdata:/var/lib/postgresql/data
+      - ./backend/scripts/postgres-init-app-role.sh:/docker-entrypoint-initdb.d/01-init-app-role.sh:ro
+    networks:
+      - famo_db_net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$${FAMO_APP_USER}\" -d \"$${FAMO_APP_DB}\" >/dev/null 2>&1 && PGPASSWORD=\"$${FAMO_APP_PASSWORD}\" psql -h 127.0.0.1 -U \"$${FAMO_APP_USER}\" -d \"$${FAMO_APP_DB}\" -tAc 'SELECT 1' | grep -qx 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  migrate:
+    build:
+      context: ./backend
+      target: runtime
+    image: famo-backend:0.1.0-runtime
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:?Defina POSTGRES_DB no ficheiro .env}
+      POSTGRES_USER: ${POSTGRES_MIGRATE_USER:?Defina POSTGRES_MIGRATE_USER no ficheiro .env}
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?Defina POSTGRES_MIGRATE_PASSWORD no ficheiro .env}
+      DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-3}
+    volumes:
+      - ./backend/migrations:/app/migrations:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+    networks:
+      - famo_db_net
+    command: ["alembic", "upgrade", "head"]
+
+  backend:
+    build:
+      context: ./backend
+      target: runtime
+    image: famo-backend:0.1.0-runtime
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_NAME: ${APP_NAME:-FAMO — Gestão de Projetos}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      APP_ENV: ${APP_ENV:-development}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_PREFIX: ${API_PREFIX:-/api/v1}
+      OPENAPI_ENABLED: ${OPENAPI_ENABLED:-true}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:?Defina POSTGRES_DB no ficheiro .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Defina POSTGRES_USER no ficheiro .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ficheiro .env}
+      DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-3}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+      DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-5}
+      DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
+      DB_REQUIRED: "true"
+      DOCUMENT_STORAGE_PATH: ${DOCUMENT_STORAGE_PATH:-/var/lib/famo/documents}
+    volumes:
+      - ./backend/app:/app/app
+      - famo_documents:/var/lib/famo/documents
+    networks:
+      - famo_app_net
+      - famo_db_net
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "/app/app",
+      ]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    image: famo-frontend:0.1.0-dev
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    environment:
+      VITE_APP_VERSION: ${APP_VERSION:-0.1.0}
+      VITE_APP_ENV: ${APP_ENV:-development}
+      VITE_API_SYSTEM_BASE: ${VITE_API_SYSTEM_BASE:-/api/system}
+      VITE_API_TIMEOUT_MS: ${VITE_API_TIMEOUT_MS:-5000}
+      VITE_BACKEND_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+      - ./frontend/index.html:/app/index.html
+      - ./frontend/vite.config.ts:/app/vite.config.ts
+      - ./frontend/tsconfig.json:/app/tsconfig.json
+      - ./frontend/tsconfig.app.json:/app/tsconfig.app.json
+      - ./frontend/tsconfig.node.json:/app/tsconfig.node.json
+      - ./frontend/eslint.config.js:/app/eslint.config.js
+      - famo_frontend_node_modules:/app/node_modules
+    networks:
+      - famo_app_net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:5173/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+networks:
+  famo_app_net:
+    driver: bridge
+  famo_db_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  famo_pgdata:
+  famo_documents:
+  famo_frontend_node_modules:

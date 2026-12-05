@@ -11,10 +11,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Create isolated virtual environment and dedicated non-root system user
+# Create isolated virtual environment, dedicated non-root user, and private document storage dir
 RUN python -m venv /opt/venv \
     && groupadd --gid 10001 --system famo \
-    && useradd --uid 10001 --gid 10001 --system --no-create-home --shell /usr/sbin/nologin famo
+    && useradd --uid 10001 --gid 10001 --system --no-create-home --shell /usr/sbin/nologin famo \
+    && mkdir -p /var/lib/famo/documents \
+    && chown -R famo:famo /var/lib/famo
 
 # ------------------------------------------------------------------------------
 # Runtime stage: contains strictly production/runtime dependencies + migrations
