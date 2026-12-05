@@ -35,13 +35,17 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Estado atual do desenvolvimento
 
-- **Fase atual:** Fundação do backend (`FAM-011A`, em `main`), fundação do frontend (`FAM-011B`, em `main`), fundação de persistência PostgreSQL (`FAM-011C`, integrada em `main` em `5649924`) e integração Docker Compose local (`FAM-011D`, em branch `feat/fam-011d-compose-integration`) concluídas; `FAM-011` permanece pendente de validação final em **`FAM-011E`**.
+- **Baseline técnica atual:** **`v0.0.1`** (tag Git anotada local na branch `main`), encerrando formalmente a tarefa **`FAM-011` (`FAM-011A` a `FAM-011E`)**. O marco **`M1`** mantém-se em curso (continuam pendentes `FAM-010B`, `FAM-012`, `FAM-013`, `FAM-014`, `FAM-015`, `FAM-016` e `FAM-017`).
+- **Distinção de versões:**
+  - **`v0.0.1` (baseline técnica atual):** fundação tecnológica integrada e validada (`compose.yaml`, FastAPI, PostgreSQL 16, Alembic `20261205_0001` e React/TypeScript/Vite), sem funcionalidades de negócio.
+  - **`v0.1.0` (primeiro lançamento MVP planeado — M5 / `FAM-054`):** fluxo vertical operacional mínimo aprovado em **D09**. Os números `0.1.0` presentes em `backend/app/core/config.py`, `frontend/package.json` e nas tags de imagem Docker locais (`famo-backend:0.1.0-*`, `famo-frontend:0.1.0-*`) representam esta versão alvo do MVP e são mantidos sem renomeação global nesta fase.
+  - **`V1` (`v1.0.0` — M9 / `FAM-090`):** produto completo com todos os incrementos posteriores (transferências, expedição, instalação, QR e adaptadores CAD).
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
-- **Aplicação:**
-  - **Stack local integrada (`compose.yaml`, projeto `famo`):** PostgreSQL `16.16` (`db`), migrações Alembic one-shot (`migrate`), backend FastAPI com reload em dev (`backend`) e frontend React/Vite com HMR (`frontend`) publicado exclusivamente em `http://127.0.0.1:5173`.
-  - **Segurança local de base de dados:** separação de três roles PostgreSQL (`famo_pg_admin` apenas no bootstrap do container `db`, `famo_migrator` não-superutilizador proprietária do esquema para `migrate` e `famo_app` de privilégio mínimo sem `CREATE` em `public` para `backend`).
-  - **Qualidade validada:** 22 testes `pytest` (unitários + integração PostgreSQL real), 12 testes `Vitest`, `typecheck`, `lint`, build de produção, `pip check` e `npm ls`.
-- **Pendências prioritárias antes da produção:** validação final de `FAM-011` (`FAM-011E`), aprovação do repositório remoto (`FAM-005`/`FAM-010B`), monitorização do espaço livre em `C:`, recolha de amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e aprovações de piloto, segurança de produção e infraestrutura TI (`FAM-001`, `FAM-005`, `FAM-006`).
+- **Validação manual e qualidade:**
+  - **Validação manual `FAM-011D` pelo Product Owner:** aprovada com **7/7 critérios PASS** (aplicação operacional em `http://127.0.0.1:5173`, frontend, backend API e PostgreSQL operacionais, atualização de estado, temas claro/escuro e visibilidade da stack `famo` no Docker Desktop).
+  - **Testes automatizados revalidados em `FAM-011E`:** `22 passed` em `pytest` (incluindo os 4 testes reais PostgreSQL em base descartável), `pip check` sem erros, `typecheck` (0 erros), `lint` (0 erros/avisos) e `12 passed` em `Vitest`.
+- **Stack local integrada (`compose.yaml`, projeto `famo`):** PostgreSQL `16.16` (`db`), migrações Alembic one-shot (`migrate`, revisão `20261205_0001`), backend FastAPI com reload em dev (`backend`) e frontend React/Vite com HMR (`frontend`) publicado exclusivamente em `http://127.0.0.1:5173`, com separação de três roles PostgreSQL (`famo_pg_admin`, `famo_migrator` e `famo_app` sem privilégio `CREATE` em `public`).
+- **Próximas tarefas previstas:** preparação de CI/qualidade local (`FAM-012`), autenticação e sessões (`FAM-013`), permissões e auditoria base (`FAM-014`), evolução da interface base e modo terminal (`FAM-015`) e cadastro da estrutura fabril (`FAM-016`), em paralelo com aprovações de repositório remoto (`FAM-010B`/`FAM-005`), amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e infraestrutura TI/piloto (`FAM-001`, `FAM-004`–`FAM-006`). O registo de dívida técnica encontra-se em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
@@ -177,4 +181,4 @@ docker run --rm famo-backend:0.1.0-dev sh -c "pip check && pytest -v"
 
 - **Backend (`FAM-011A` + `FAM-011C`):** `Python 3.13.18` (`python:3.13-slim`), `FastAPI 0.165.1`, `SQLAlchemy 2.1.10` (síncrono), `Psycopg 3.3.9`, `Alembic 1.20.1`, utilizador não-root `famo` (UID `10001`). Endpoints: `/` (identificação), `/health` (liveness), `/ready` (readiness real `SELECT 1`), `/docs` e `/openapi.json` (em dev).
 - **Frontend (`FAM-011B` + `FAM-011C`):** `Node v24.23.0` (`node:24-alpine`), `React 19.3.1`, `TypeScript 5.9.3` (`strict`), `Vite 8.4.1`, `Vitest 5.1.2`, `ESLint 10.16.0`, design tokens `#0e2b22` / `#0e5a43` / `#eef1ee`, fontes locais `IBM Plex Sans` e `IBM Plex Mono` (`@fontsource`, SIL OFL-1.1), temas claro/escuro persistidos em `localStorage` (`famo-theme`).
-- **Limitações conhecidas:** sem autenticação (`FAM-013`), sem módulos de negócio (`M2–M4`), sem proxy Nginx/TLS de produção (`FAM-017`/staging), validação visual HMR em browser real pendente de confirmação manual do Product Owner, e tempos de build/inicialização em `D:` condicionados por HDD mecânico.
+- **Limitações conhecidas:** sem autenticação (`FAM-013`), sem módulos de negócio (`M2–M4`), sem proxy Nginx/TLS nem gestão corporativa de segredos ou backups de produção (`FAM-017`/`M5`), validação interativa de HMR em browser real pendente, tempos de build/inicialização em `D:` condicionados por HDD mecânico e espaço livre reduzido em `C:` (ver registo completo de dívida técnica em [`docs/ROADMAP.md`](docs/ROADMAP.md)).
