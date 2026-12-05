@@ -35,7 +35,7 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Estado atual do desenvolvimento
 
-- **Baseline técnica atual:** **`v0.0.1`** (tag Git anotada local na branch `main`), encerrando formalmente a tarefa **`FAM-011` (`FAM-011A` a `FAM-011E`)**. O marco **`M1`** mantém-se em curso (continuam pendentes `FAM-010B`, `FAM-012`, `FAM-013`, `FAM-014`, `FAM-015`, `FAM-016` e `FAM-017`).
+- **Baseline técnica atual:** **`v0.0.1`** (tag Git anotada local na branch `main`), com `FAM-011` encerrada, componente local de `FAM-012` integrada em `main` (`6f113ea`) e fundação backend de autenticação (`FAM-013A`) implementada em branch `feat/fam-013a-authentication-backend` (`FAM-013` permanece em aberto até à conclusão de `FAM-013B`). O marco **`M1`** mantém-se em curso (`FAM-010B`, execução remota de `FAM-012`, `FAM-013B`, `FAM-014`, `FAM-015`, `FAM-016` e `FAM-017` pendentes).
 - **Distinção de versões:**
   - **`v0.0.1` (baseline técnica atual):** fundação tecnológica integrada e validada (`compose.yaml`, FastAPI, PostgreSQL 16, Alembic `20261205_0001` e React/TypeScript/Vite), sem funcionalidades de negócio.
   - **`v0.1.0` (primeiro lançamento MVP planeado — M5 / `FAM-054`):** fluxo vertical operacional mínimo aprovado em **D09**. Os números `0.1.0` presentes em `backend/app/core/config.py`, `frontend/package.json` e nas tags de imagem Docker locais (`famo-backend:0.1.0-*`, `famo-frontend:0.1.0-*`) representam esta versão alvo do MVP e são mantidos sem renomeação global nesta fase.
@@ -43,9 +43,9 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 - **Documentação:** Especificações consolidadas na versão `v0.1.1` e registo central de decisões `v0.1.0` (`D01–D10` aprovadas).
 - **Validação manual e qualidade:**
   - **Validação manual `FAM-011D` pelo Product Owner:** aprovada com **7/7 critérios PASS** (aplicação operacional em `http://127.0.0.1:5173`, frontend, backend API e PostgreSQL operacionais, atualização de estado, temas claro/escuro e visibilidade da stack `famo` no Docker Desktop).
-- **Testes automatizados e CI local (`FAM-012`):** pipeline automatizado em [`scripts/ci.sh`](scripts/ci.sh) validado de ponta a ponta (`PASS` em `~98s` com imagens em cache: validação do repositório/segredos, validação `compose.yaml`, `pip check` + `22 passed` em `pytest` com os 4 testes reais PostgreSQL sem skips inesperados, `npm ls`, `typecheck`, `lint`, `12 passed` em `Vitest` e build de produção); workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) preparado localmente (**execução remota pendente de `FAM-010B`**).
-- **Stack local integrada (`compose.yaml`, projeto `famo`):** PostgreSQL `16.16` (`db`), migrações Alembic one-shot (`migrate`, revisão `20261205_0001`), backend FastAPI com reload em dev (`backend`) e frontend React/Vite com HMR (`frontend`) publicado exclusivamente em `http://127.0.0.1:5173`, com separação de três roles PostgreSQL (`famo_pg_admin`, `famo_migrator` e `famo_app` sem privilégio `CREATE` em `public`).
-- **Próximas tarefas previstas:** autenticação e sessões (`FAM-013`), permissões e auditoria base (`FAM-014`), evolução da interface base e modo terminal (`FAM-015`) e cadastro da estrutura fabril (`FAM-016`), além da ativação do repositório remoto privado e execução remota do GitHub Actions (`FAM-010B`/`FAM-005`), amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e infraestrutura TI/piloto (`FAM-001`, `FAM-004`–`FAM-006`). O registo de dívida técnica encontra-se em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+- **Testes automatizados e CI local (`FAM-012` + `FAM-013A`):** pipeline automatizado em [`scripts/ci.sh`](scripts/ci.sh) validado de ponta a ponta (repositório/segredos, `compose.yaml`, `pip check` + `39 passed` em `pytest` com os `13` testes reais PostgreSQL e separação de privilégios `famo_migrator`/`famo_app` sem skips, `npm ls`, `typecheck`, `lint`, `12 passed` em `Vitest` e build de produção); workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) preparado localmente (**execução remota pendente de `FAM-010B`**).
+- **Stack local integrada (`compose.yaml`, projeto `famo`):** PostgreSQL `16.16` (`db`), migrações Alembic one-shot (`migrate`, revisão `20261205_0002`), backend FastAPI com reload em dev (`backend`) e frontend React/Vite com HMR (`frontend`) publicado exclusivamente em `http://127.0.0.1:5173`, com separação de três roles PostgreSQL (`famo_pg_admin`, `famo_migrator` e `famo_app` sem privilégio `CREATE` em `public`).
+- **Próximas tarefas previstas:** interface frontend de login e gestão de sessão (`FAM-013B`), permissões e auditoria base (`FAM-014`), evolução da interface base e modo terminal (`FAM-015`) e cadastro da estrutura fabril (`FAM-016`), além da ativação do repositório remoto privado e execução remota do GitHub Actions (`FAM-010B`/`FAM-005`), amostras reais LM/otimizador (`FAM-002`/`FAM-003`) e infraestrutura TI/piloto (`FAM-001`, `FAM-004`–`FAM-006`). O registo de dívida técnica encontra-se em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
@@ -192,8 +192,39 @@ O processo centralizado de qualidade corre sequencialmente em containers Docker 
 - Se o serviço `db` parar temporariamente (`docker compose stop db`), o `backend` mantém-se ativo (`GET /health` → `HTTP 200`), `GET /ready` devolve `HTTP 503` (`database: unavailable`) sem expor credenciais e o `frontend` mantém-se acessível apresentando o estado real.
 - Ao reiniciar `db` (`docker compose start db`), o backend recupera automaticamente a ligação (`pool_pre_ping=True`) e `GET /ready` regressa a `HTTP 200` sem reiniciar o backend.
 
+### 7. Autenticação backend e sessões persistentes (`FAM-013A`)
+
+A fundação backend de autenticação reside no módulo `backend/app/modules/identity/` e na migração Alembic **`20261205_0002`** (criada pela role `famo_migrator`; operada em runtime pela role `famo_app` sem privilégios DDL). A interface frontend de login fica reservada para **`FAM-013B`**.
+
+- **Modelo de dados (`DATA_MODEL.md §4`):**
+  - `user_account`: `id` (UUID), `username` (único, normalizado NFKC/trim/minúsculas `^[a-z0-9][a-z0-9._-]{2,63}$`, sem exigir email), `display_name`, `password_hash` (Argon2id PHC), `active`, `created_at`, `updated_at`, `last_login_at`.
+  - `auth_session`: `id` (UUID), `user_id` (FK `ON DELETE RESTRICT`), `token_digest` (único, SHA-256 hex de 64 caracteres — o token opaco nunca é persistido em claro), `created_at`, `expires_at`, `last_seen_at`, `revoked_at`. *(A FK opcional `terminal_id` será adicionada em `FAM-016`.)*
+- **Hashing e política de palavras-passe:**
+  - `Argon2id` via `argon2-cffi==25.1.0` (`time_cost=3`, `memory_cost=65536` / 64 MiB, `parallelism=2`, `hash_len=32`, `salt_len=16`) com rehash transparente no login quando os parâmetros evoluem e verificação dummy de custo equivalente para contas inexistentes.
+  - Política (alinhada com NIST/OWASP para autenticação sem MFA): mínimo `12` caracteres, suporte a frases-passe longas até `128` caracteres (rejeição explícita acima do limite, sem truncagem silenciosa), sem regras arbitrárias de composição, rejeitando strings em branco, bytes nulos, caracteres de controlo e igualdade com `username`.
+- **Sessões e cookies:**
+  - Tokens opacos de 256 bits (`secrets.token_urlsafe(32)`), transmitidos apenas no cookie `famo_session` com `HttpOnly=true`, `SameSite=lax`, `Path=/` e `Secure=true` obrigatório em `staging`/`production` (a configuração falha no arranque se `AUTH_COOKIE_SECURE=false` nesses ambientes; a exceção HTTP `false` é permitida apenas em desenvolvimento local/testes).
+  - Validade absoluta configurável (`SESSION_TTL_MINUTES=480`), expiração por inatividade (`SESSION_IDLE_TIMEOUT_MINUTES=60`), atualização de atividade com throttle (`SESSION_TOUCH_INTERVAL_SECONDS=60`), rotação de identificador no login, revogação no logout e invalidação imediata ao desativar `user_account.active`. Sem «Lembrar-me», sem `localStorage` e sem JWT.
+- **Proteção CSRF e contrato para `FAM-013B`:**
+  - Defesa em profundidade sem CORS permissivo: validação de `Origin`/`Referer` contra `AUTH_TRUSTED_ORIGINS` (e same-origin) + token double-submit (`famo_csrf` cookie + cabeçalho `X-CSRF-Token`, comparado em tempo constante) em todos os pedidos que alteram estado (`POST /api/v1/auth/login`, `POST /api/v1/auth/logout` e futuras mutações via dependência `require_csrf`).
+  - **Fluxo esperado no frontend (`FAM-013B`):** utilizar pedidos same-origin para `/api/v1/auth/*` com `credentials: 'same-origin'`; obter token inicial em `GET /api/v1/auth/csrf`; enviar o valor no cabeçalho `X-CSRF-Token` em `login`, `logout` e futuras mutações; atualizar o token lendo o cookie `famo_csrf` após rotação no `login`/`logout`; nunca guardar credenciais ou tokens em `localStorage`; tratar `401` (sessão expirada/inválida), `403` (`csrf_failed`) e `429` (`rate_limit_exceeded` + `Retry-After`).
+- **Limitação de tentativas de login:**
+  - `LoginRateLimiter` em memória (janela deslizante configurável `300s`: máximo `5` falhas por par `(client_ip, username)` e `20` falhas globais por `client_ip`), devolvendo `HTTP 429` com `Retry-After`, sem permitir bloqueio global permanente de uma conta por terceiros noutro IP.
+  - *Limitação conhecida:* estado mantido em memória num único processo (não partilhado entre múltiplos workers Uvicorn nem persistido entre reinícios; em produção multi-worker deverá evoluir para coordenação partilhada ou proteção no reverse proxy autorizado).
+- **Endpoints de autenticação (`/api/v1/auth/*`, `Cache-Control: no-store`):**
+  - `GET /api/v1/auth/csrf` — emite/reutiliza token CSRF no cookie `famo_csrf` e devolve `{"csrf_token": "..."}`.
+  - `POST /api/v1/auth/login` — valida CSRF, rate limit e credenciais (mensagens genéricas `401 invalid_credentials` sem enumeração), cria sessão e define cookie `HttpOnly`.
+  - `GET /api/v1/auth/me` — valida sessão ativa e devolve identificação pública do utilizador e metadados não sensíveis da sessão.
+  - `POST /api/v1/auth/logout` — valida CSRF, revoga sessão ativa, limpa o cookie de sessão e devolve `{"status": "logged_out"}` de forma previsível.
+  - Dependências reutilizáveis para futuros endpoints protegidos: `get_current_session`, `get_current_user` e `require_csrf`.
+- **Criação inicial controlada de utilizadores (CLI local, sem contas fixas):**
+  ```bash
+  # Executar de forma interativa (solicita palavra-passe via getpass, nunca na linha de comandos)
+  docker compose exec -it backend python -m app.cli create-user
+  ```
+
 ### Detalhes técnicos das camadas (referência)
 
-- **Backend (`FAM-011A` + `FAM-011C`):** `Python 3.13.18` (`python:3.13-slim`), `FastAPI 0.165.1`, `SQLAlchemy 2.1.10` (síncrono), `Psycopg 3.3.9`, `Alembic 1.20.1`, utilizador não-root `famo` (UID `10001`). Endpoints: `/` (identificação), `/health` (liveness), `/ready` (readiness real `SELECT 1`), `/docs` e `/openapi.json` (em dev).
+- **Backend (`FAM-011A`, `FAM-011C`, `FAM-013A`):** `Python 3.13.18` (`python:3.13-slim`), `FastAPI 0.165.1`, `SQLAlchemy 2.1.10` (síncrono), `Psycopg 3.3.9`, `Alembic 1.20.1`, `argon2-cffi 25.1.0`, utilizador não-root `famo` (UID `10001`). Endpoints: `/` (identificação), `/health` (liveness), `/ready` (readiness real `SELECT 1`), `/api/v1/auth/{csrf,login,me,logout}`, `/docs` e `/openapi.json` (em dev).
 - **Frontend (`FAM-011B` + `FAM-011C`):** `Node v24.23.0` (`node:24-alpine`), `React 19.3.1`, `TypeScript 5.9.3` (`strict`), `Vite 8.4.1`, `Vitest 5.1.2`, `ESLint 10.16.0`, design tokens `#0e2b22` / `#0e5a43` / `#eef1ee`, fontes locais `IBM Plex Sans` e `IBM Plex Mono` (`@fontsource`, SIL OFL-1.1), temas claro/escuro persistidos em `localStorage` (`famo-theme`).
-- **Limitações conhecidas:** sem autenticação (`FAM-013`), sem módulos de negócio (`M2–M4`), sem proxy Nginx/TLS nem gestão corporativa de segredos ou backups de produção (`FAM-017`/`M5`), validação interativa de HMR em browser real pendente, tempos de build/inicialização em `D:` condicionados por HDD mecânico e espaço livre reduzido em `C:` (ver registo completo de dívida técnica em [`docs/ROADMAP.md`](docs/ROADMAP.md)).
+- **Limitações conhecidas:** interface frontend de login pendente (`FAM-013B`), RBAC e auditoria persistente pendentes (`FAM-014`), sem módulos de negócio (`M2–M4`), rate limiter de login limitado a processo único, sem proxy Nginx/TLS nem gestão corporativa de segredos ou backups de produção (`FAM-017`/`M5`), validação interativa de HMR em browser real pendente, tempos de build/inicialização em `D:` condicionados por HDD mecânico e espaço livre reduzido em `C:` (ver registo completo de dívida técnica em [`docs/ROADMAP.md`](docs/ROADMAP.md)).

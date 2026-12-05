@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, pool
 
 from app.core.config import Settings
 from app.db.base import Base
+from app.modules.identity import models as _identity_models  # noqa: F401
 
 config = context.config
 
