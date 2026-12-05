@@ -1,0 +1,134 @@
+# ==============================================================================
+# FAMO — Gestão de Projetos — Regras de exclusão Git
+# ==============================================================================
+
+# --- Ambiente e segredos (nunca versionar .env reais) ---
+.env
+.env.*
+*.env
+!.env.example
+secrets/
+*.secret
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+
+# --- Node.js / Frontend ---
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.vite/
+dist/
+dist-ssr/
+build/
+.cache/
+.parcel-cache/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+
+# --- Python / Backend ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+.eggs/
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# --- Base de dados PostgreSQL e dados locais ---
+pgdata/
+postgres_data/
+data/postgres/
+*.pgdata
+*.db
+*.sqlite
+*.sqlite3
+
+# --- Backups e dumps ---
+backups/
+backup/
+*.bak
+*.backup
+*.dump
+*.sql.gz
+*.sql.bz2
+*.sql.xz
+*.tar.gz
+*.tgz
+*.vhdx
+
+# --- Uploads, documentos técnicos reais e ficheiros CAD/CNC/LM ---
+storage/
+uploads/
+documents/
+attachments/
+data/real/
+fixtures/real/
+samples/real/
+exports/
+*.dwg
+*.dxf
+*.sldprt
+*.sldasm
+*.slddrw
+*.step
+*.stp
+*.iges
+*.igs
+*.cnc
+*.mpr
+*.nc
+*.xlsx
+*.xls
+*.xlsm
+*.pdf
+*.zip
+*.7z
+*.rar
+# Permitir futuros ficheiros sintéticos explicitamente colocados em fixtures/synthetic/
+!fixtures/
+!fixtures/synthetic/
+!fixtures/synthetic/**
+
+# --- Logs e ficheiros temporários ---
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# --- Sistema operativo e editores ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.code-workspace
