@@ -1,4 +1,4 @@
-"""Local-only API compatible with the recovered project's browser runtime."""
+"""Functional API for local use and the private installation."""
 import hashlib
 import json
 import os
@@ -7,16 +7,34 @@ import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response, FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from backend.private_auth import (
+    LOGIN_COOKIE,
+    LOGIN_SCHEMA,
+    LOGIN_SECONDS,
+    PASSWORD_MAX_BYTES,
+    SESSION_COOKIE,
+    SESSION_SECONDS,
+    PrivateAuth,
+    PrivateConfig,
+    csrf_matches,
+    new_token,
+    valid_token,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 COLLECTIONS = ("artigos", "lojas", "picagens", "envios")
 MAX_FILE = 20 * 1024 * 1024
 OWNER = {"id": "local-owner", "name": "Edgar", "email": ""}
+LOOPBACK = {"127.0.0.1", "::1"}
+SAFE_METHODS = {"GET", "HEAD"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
  collection TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
@@ -57,7 +75,7 @@ async def read_json(request, limit=4*1024*1024):
     try: return json.loads(await read_bytes(request, limit))
     except (ValueError, UnicodeError): raise ApiError(400, "JSON inválido.")
 
-def create_app(data_dir=None):
+def create_app(data_dir=None, *, private_config=None, vendor_dir=None):
     data = Path(data_dir or ROOT / "data")
     data.mkdir(parents=True, exist_ok=True)
     blobs = data / "assets"
@@ -73,29 +91,153 @@ def create_app(data_dir=None):
                 yield conn
         finally: conn.close()
 
+    auth = PrivateAuth(private_config, connect) if private_config else None
     with connect() as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+        # Use the rollback journal in production, including when opening an old WAL database.
+        journal = "DELETE" if auth else "WAL"
+        actual_journal = conn.execute(f"PRAGMA journal_mode={journal}").fetchone()[0]
+        if actual_journal.upper() != journal:
+            raise RuntimeError("Não foi possível aplicar o modo de journal do SQLite.")
         conn.executescript(SCHEMA)
-    app = FastAPI(title="Gestão de Projectos — local", docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+        if auth:
+            conn.executescript(LOGIN_SCHEMA)
+    app = FastAPI(title="Gestão de Projectos", docs_url=None, redoc_url=None, openapi_url=None)
+    owner = {"id": "private-admin", "name": "Administrador", "email": ""} if auth else OWNER
+
+    if vendor_dir:
+        app.mount("/vendor", StaticFiles(directory=vendor_dir), name="vendor")
+
     @app.exception_handler(ApiError)
     async def on_error(request, exc):
         return JSONResponse({"error": exc.message}, status_code=exc.status)
 
+    def private_access(request, peer):
+        path = request.scope["path"]
+        if path == "/health":
+            return None if peer in LOOPBACK else Response(status_code=404)
+        if (
+            peer != private_config.proxy_ip
+            or request.headers.get("host", "").lower() != private_config.host
+            or request.headers.get("x-forwarded-proto") != "https"
+        ):
+            return JSONResponse({"error": "Acesso reservado ao proxy HTTPS."}, status_code=403)
+        if request.method not in SAFE_METHODS and (
+            request.headers.get("origin") != private_config.origin
+            or request.headers.get("sec-fetch-site") == "cross-site"
+        ):
+            return JSONResponse({"error": "Origem não autorizada."}, status_code=403)
+        if path == "/login":
+            return None
+
+        token = request.cookies.get(SESSION_COOKIE)
+        if not auth.active_session(token):
+            if request.method in SAFE_METHODS and path in {"/", "/index.html"}:
+                return RedirectResponse("/login", status_code=303)
+            return JSONResponse({"error": "Inicie sessão."}, status_code=401)
+        request.state.session_token = token
+        if request.method not in SAFE_METHODS and not csrf_matches(
+            auth.csrf_token(token), request.headers.get("x-csrf-token")
+        ):
+            return JSONResponse({"error": "Validação do pedido falhou."}, status_code=403)
+        return None
+
     @app.middleware("http")
-    async def local_only(request, call_next):
-        if not request.client or request.client.host not in ("127.0.0.1", "::1"):
-            return JSONResponse({"error":"Apenas acesso local."},403)
-        if request.method not in ("GET","HEAD"):
+    async def access(request, call_next):
+        peer = request.client.host if request.client else None
+        denied = None
+        if auth:
+            denied = await run_in_threadpool(private_access, request, peer)
+        elif peer not in LOOPBACK:
+            denied = JSONResponse({"error": "Apenas acesso local."}, status_code=403)
+        elif request.method not in SAFE_METHODS:
             origin = request.headers.get("origin")
             if origin and origin != str(request.base_url).rstrip("/"):
-                return JSONResponse({"error":"Origem não autorizada."},403)
-            if request.headers.get("sec-fetch-site") == "cross-site":
-                return JSONResponse({"error":"Pedido não autorizado."},403)
-        response = await call_next(request)
+                denied = JSONResponse({"error": "Origem não autorizada."}, status_code=403)
+            elif request.headers.get("sec-fetch-site") == "cross-site":
+                denied = JSONResponse({"error": "Pedido não autorizado."}, status_code=403)
+        response = denied if denied is not None else await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
+        if auth:
+            response.headers["Referrer-Policy"] = "same-origin"
         return response
+
+    allowed_hosts = ["localhost", "127.0.0.1"]
+    if auth:
+        allowed_hosts.append(private_config.host)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+
+    @app.get("/health")
+    def health():
+        try:
+            with connect() as conn:
+                if conn.execute("SELECT value FROM metadata WHERE key = 'revision'").fetchone() is None:
+                    return Response(status_code=503)
+        except sqlite3.Error:
+            return Response(status_code=503)
+        return Response(status_code=204)
+
+    if auth:
+        login_template = (ROOT / "web/login.html").read_text(encoding="utf-8")
+
+        def login_page(request, error="", status=200):
+            token = request.cookies.get(LOGIN_COOKIE)
+            if not valid_token(token):
+                token = new_token()
+            page = login_template.replace("{{csrf}}", token).replace("{{message}}", error)
+            response = HTMLResponse(page, status_code=status)
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+                "frame-ancestors 'none'; base-uri 'none'"
+            )
+            response.set_cookie(LOGIN_COOKIE, token, max_age=LOGIN_SECONDS,
+                                secure=True, httponly=True, samesite="strict")
+            return response
+
+        @app.get("/login")
+        def login_form(request: Request):
+            if auth.active_session(request.cookies.get(SESSION_COOKIE)):
+                return RedirectResponse("/", status_code=303)
+            return login_page(request)
+
+        @app.post("/login")
+        async def submit_login(request: Request):
+            if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
+                raise ApiError(415, "Formato de autenticação inválido.")
+            try:
+                form = parse_qs((await read_bytes(request, 4096)).decode(),
+                                strict_parsing=True, errors="strict", max_num_fields=3)
+                username, = form["username"]
+                password, = form["password"]
+                submitted, = form["csrf"]
+            except (KeyError, ValueError):
+                return login_page(request, "Preencha os campos de autenticação.", 400)
+            csrf = request.cookies.get(LOGIN_COOKIE)
+            if not valid_token(csrf) or not csrf_matches(csrf, submitted):
+                return login_page(request, "Validação do pedido falhou. Tente novamente.", 403)
+            if len(username) > 64 or len(password.encode()) > PASSWORD_MAX_BYTES:
+                return login_page(request, "Dados de autenticação inválidos.", 400)
+            session, wait = await run_in_threadpool(
+                auth.login, username, password, request.cookies.get(SESSION_COOKIE)
+            )
+            if wait:
+                response = login_page(request, "Demasiadas tentativas. Tente mais tarde.", 429)
+                response.headers["Retry-After"] = str(wait)
+                return response
+            if not session:
+                return login_page(request, "Utilizador ou palavra-passe inválidos.", 401)
+            response = RedirectResponse("/", status_code=303)
+            response.set_cookie(SESSION_COOKIE, session, max_age=SESSION_SECONDS,
+                                secure=True, httponly=True, samesite="strict")
+            response.delete_cookie(LOGIN_COOKIE, secure=True, httponly=True, samesite="strict")
+            return response
+
+        @app.post("/api/logout")
+        def logout(request: Request):
+            auth.revoke(request.state.session_token)
+            response = Response(status_code=204)
+            response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True, samesite="strict")
+            return response
 
     def blob_path(asset_id):
         if not valid_id(asset_id): raise ApiError(400,"Ficheiro inválido.")
@@ -119,9 +261,29 @@ def create_app(data_dir=None):
 
     @app.get("/")
     @app.get("/index.html")
-    def index():
+    def index(request: Request):
         html = (ROOT/"web/original.html").read_text(encoding="utf-8")
-        return Response(html.replace("<script>",'<script src="/sites-runtime.js"></script>\n<script>',1),media_type="text/html")
+        runtime = '<script src="/sites-runtime.js"></script>\n<script>'
+        policy = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        if auth:
+            csrf = auth.csrf_token(request.state.session_token)
+            html = html.replace("</head>", f'<meta name="famo-csrf" content="{csrf}">\n</head>', 1)
+        if vendor_dir:
+            html = html.replace("</head>", '<meta name="famo-vendor" content="/vendor/">\n</head>', 1)
+            if auth:
+                nonce = new_token()
+                runtime = runtime.removesuffix("<script>") + f'<script nonce="{nonce}">'
+                policy += (
+                    f"; default-src 'self'; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'"
+                    "; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com"
+                    "; font-src 'self' https://fonts.gstatic.com"
+                    "; img-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' blob:"
+                    "; object-src 'none'"
+                )
+        response = HTMLResponse(html.replace("<script>", runtime, 1))
+        if auth:
+            response.headers["Content-Security-Policy"] = policy
+        return response
 
     @app.get("/sites-runtime.js")
     def runtime(): return FileResponse(ROOT/"web/runtime.js",media_type="text/javascript")
@@ -129,8 +291,8 @@ def create_app(data_dir=None):
     @app.get("/api/me")
     def me():
         with connect() as conn:
-            conn.execute("INSERT INTO profiles VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name",(OWNER["id"],OWNER["name"]))
-        return OWNER
+            conn.execute("INSERT INTO profiles VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name",(owner["id"],owner["name"]))
+        return owner
 
     @app.post("/api/profiles")
     async def profiles(request:Request):
@@ -216,4 +378,15 @@ def create_app(data_dir=None):
 
     return app
 
-app = create_app(os.environ.get("FAMO_DATA_DIR"))
+def app_from_environment():
+    mode = os.environ.get("FAMO_MODE", "local")
+    data_dir = os.environ.get("FAMO_DATA_DIR")
+    vendor_dir = os.environ.get("FAMO_VENDOR_DIR")
+    if mode == "local":
+        return create_app(data_dir, vendor_dir=vendor_dir)
+    if mode == "production" and data_dir and vendor_dir:
+        return create_app(data_dir, private_config=PrivateConfig.from_environment(), vendor_dir=vendor_dir)
+    raise RuntimeError("Configure FAMO_MODE e defina FAMO_DATA_DIR e FAMO_VENDOR_DIR para produção.")
+
+
+app = app_from_environment()

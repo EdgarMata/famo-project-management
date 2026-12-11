@@ -1,0 +1,13 @@
+**
+!Dockerfile.functional
+!requirements.txt
+!backend/
+!backend/__init__.py
+!backend/main.py
+!backend/private_auth.py
+!web/
+!web/original.html
+!web/runtime.js
+!web/login.html
+!scripts/
+!scripts/vendor_functional.py

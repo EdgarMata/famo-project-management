@@ -3,9 +3,9 @@
 
 | Campo | Valor |
 |---|---|
-| Versão | 0.1.0 |
-| Estado | Ativo — decisões D01–D10 formalmente aprovadas |
-| Data | 2026-12-05 |
+| Versão | 0.1.1 |
+| Estado | Ativo — decisões D01–D11 formalmente aprovadas |
+| Data | 2026-12-11 |
 | Classificação | Interno — confidencial |
 | Destino | `docs/DECISIONS.md` |
 | Referências | `PRD.md`, `FUNCTIONAL_SPEC.md`, `DATA_MODEL.md`, `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` (v0.1.1) |
@@ -35,6 +35,7 @@ Regras de governação:
 | D08 | Ambiente local containerizado para Python e Node.js | Aprovada | 2026-12-05 | `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` |
 | D09 | Primeiro lançamento em MVP v0.1.0 sem aguardar logística/expedição/instalação completas | Aprovada | 2026-12-05 | `PRD.md`, `FUNCTIONAL_SPEC.md`, `ROADMAP.md` |
 | D10 | Agente de desenvolvimento Gemini / Antigravity com documentação agnóstica de fornecedor | Aprovada | 2026-12-05 | `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` |
+| D11 | Preparação da instalação privada da base funcional transitória | Aprovada | 2026-12-11 | `README_PRODUCTION.md`, `README_LOCAL.md` |
 
 ## 3. Registo detalhado das decisões
 
@@ -208,6 +209,12 @@ Regras de governação:
 
 ---
 
+### D11 — Preparação da instalação privada da base funcional transitória
+
+O Product Owner aprovou em FAM-014B/C a preparação, na branch `feat/lacoste-functional-base`, de uma instalação FastAPI/HTML/JavaScript com SQLite, anexos em volume persistente, um administrador e HTTPS através do proxy aprovado. A decisão tem âmbito transitório e conserva o plano de arquitetura definido em D01/D02.
+
+A autorização abrange a implementação, testes com dados sintéticos e preparação da CI. A publicação, o push, a integração em `main`, as alterações à infraestrutura e a utilização de dados reais dependem de aprovação própria.
+
 ## 4. Inconsistências de FAM-000 resolvidas
 
 | # | Inconsistência identificada em FAM-000 | Decisão | Resolução aplicada |
@@ -247,5 +254,6 @@ A aprovação de D01–D10 **não encerra** os seguintes pontos, que permanecem 
 | Versão | Data | Alteração |
 |---|---|---|
 | 0.1.0 | 2026-12-05 | Criação inicial do registo central de decisões com D01–D10 aprovadas, mapa de inconsistências resolvidas de FAM-000 e registo dos diagnósticos FAM-000, FAM-000A e FAM-000B |
+| 0.1.1 | 2026-12-11 | Registo da preparação da instalação privada transitória em FAM-014B/C (D11) |
 
 **Fim do documento.**

@@ -68,6 +68,59 @@ function zipFixture(name,body,method=8){
   return new Blob([local,packed,central,end]);
 }
 const runtimeSource=await readFile(new URL('../web/runtime.js',import.meta.url),'utf8');
+test('sends CSRF on private writes and returns to login after session expiry', async () => {
+  const context = runtimeContext();
+  const requests = [];
+  const redirects = [];
+  context.document.querySelector = () => ({content: 'synthetic-csrf-token'});
+  context.window.location = {replace: path => redirects.push(path)};
+  context.fetch = async (path, options) => {
+    requests.push({path, options});
+    return path === '/api/snapshot' ? new Response(null, {status: 304}) : new Response('{}');
+  };
+  vm.runInContext(runtimeSource, context);
+  const db = await context.window.claude.use('db');
+  await db.doc('artigos/fixture').set({ref: 'ABC'});
+  assert.equal(requests[0].options.headers['X-CSRF-Token'], 'synthetic-csrf-token');
+  assert.equal(requests[0].options.headers['content-type'], 'application/json');
+  assert.equal(requests[1].options.headers['X-CSRF-Token'], undefined);
+
+  context.fetch = async () => new Response('{}', {status: 401});
+  await assert.rejects(() => db.doc('artigos/fixture').delete(), {code: 'revoked'});
+  assert.deepEqual(redirects, ['/login']);
+});
+
+test('preserves cutting list data and formatting in the new Excel exporter', async () => {
+  const html = await readFile(new URL('../web/original.html', import.meta.url), 'utf8');
+  const source = html.slice(html.indexOf('async function saveCorteXlsx('), html.indexOf('function prodSheets('));
+  const exported = [];
+  const saved = [];
+  const blob = new Blob(['synthetic xlsx']);
+  const context = vm.createContext({
+    CORTE_XLSX_SRC: 'synthetic.js',
+    loadScript: async () => {},
+    downloads: {save: async options => saved.push(options)},
+    writeXlsxFile(rows, options) {
+      exported.push(JSON.parse(JSON.stringify({rows, options})));
+      return {toBlob: async () => blob};
+    },
+  });
+  vm.runInContext(source, context);
+  const data = [['Peça', 'Quantidade'], ['Painel', 2], ['Prateleira', 3]];
+  data.amarelo = [1];
+  await context.saveCorteXlsx('fixture.xlsx', data, [20, 12]);
+  assert.deepEqual(exported[0], {
+    rows: [
+      [{value: 'Peça', fontWeight: 'bold'}, {value: 'Quantidade', fontWeight: 'bold'}],
+      [{value: 'Painel', backgroundColor: '#FFFF00'}, {value: 2, backgroundColor: '#FFFF00'}],
+      [{value: 'Prateleira'}, {value: 3}],
+    ],
+    options: {sheet: 'Lista de corte', columns: [{width: 20}, {width: 12}]},
+  });
+  assert.equal(saved[0].data, blob);
+  assert.equal(saved[0].filename, 'fixture.xlsx');
+});
+
 test('reads ZIP deflate and stored files, and exports re-importable original IDs',async()=>{
   const context=runtimeContext();vm.runInContext(runtimeSource.replace(/\}\)\(\);\s*$/,'globalThis.zipTest={openZip,zipStored};})();'),context);
   for(const method of [0,8]){const entries=await context.zipTest.openZip(zipFixture('dados/artigos/REF001.json','{"ref":"REF001","nome":"Peça"}',method));assert.equal(entries[0].name,'dados/artigos/REF001.json');assert.equal(new TextDecoder().decode(await entries[0].bytes()),'{"ref":"REF001","nome":"Peça"}');}

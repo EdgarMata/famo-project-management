@@ -15,7 +15,7 @@ Este projeto conserva o HTML enviado pelo utilizador, incluindo a interface Laco
 
 | Caminho | Função |
 | --- | --- |
-| `web/original.html` | HTML original, 280 340 bytes, sem alterações |
+| `web/original.html` | Interface HTML original, com atualizações no carregamento das bibliotecas de PDF e Excel em FAM-014B/C |
 | `web/runtime.js` | Compatibilidade de base de dados, utilizadores, ficheiros e downloads; importação e exportação ZIP |
 | `worker/server.js` | API autenticada para Cloudflare Workers |
 | `drizzle/0000_storage.sql` | Estrutura da base de dados D1 |
@@ -24,7 +24,7 @@ Este projeto conserva o HTML enviado pelo utilizador, incluindo a interface Laco
 | `tests/application.test.mjs` | Testes de dados, ficheiros, autenticação e ZIP |
 | `dist/` | Resultado do build, incluindo migrações e manifesto |
 
-SHA-256 de `web/original.html`: `0674c30581c550937dbca3777f2031ce2b8f6800f8a44276b5387b9d63b4500f`.
+SHA-256 de `web/original.html` na entrega original do Sites: `0674c30581c550937dbca3777f2031ce2b8f6800f8a44276b5387b9d63b4500f`.
 
 ## Comportamento e diferenças
 

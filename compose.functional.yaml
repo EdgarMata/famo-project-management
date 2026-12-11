@@ -1,0 +1,44 @@
+name: famo-functional
+
+services:
+  app:
+    image: famo-functional:local
+    build:
+      context: .
+      dockerfile: Dockerfile.functional
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    mem_limit: 512m
+    pids_limit: 128
+    environment:
+      FAMO_PUBLIC_ORIGIN: "${FAMO_PUBLIC_ORIGIN:?Defina o URL HTTPS da aplicação}"
+      FAMO_PROXY_IP: "${FAMO_PROXY_IP:?Defina o IP Docker do Nginx Proxy Manager}"
+      FAMO_ADMIN_USERNAME: "${FAMO_ADMIN_USERNAME:?Defina o utilizador administrador}"
+    volumes:
+      - data:/var/lib/famo
+    secrets:
+      - famo_admin_hash
+    networks:
+      proxy:
+        aliases: [famo-functional-app]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  data:
+
+secrets:
+  famo_admin_hash:
+    file: "${FAMO_ADMIN_HASH_PATH:?Defina o caminho do ficheiro de hash administrador}"
+
+networks:
+  proxy:
+    external: true
+    name: "${FAMO_PROXY_NETWORK:?Defina o nome da rede Docker do proxy}"

@@ -1,0 +1,30 @@
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS browser-assets
+COPY scripts/vendor_functional.py /tmp/vendor_functional.py
+RUN python /tmp/vendor_functional.py /vendor
+
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    FAMO_MODE=production \
+    FAMO_DATA_DIR=/var/lib/famo \
+    FAMO_VENDOR_DIR=/app/vendor \
+    FAMO_ADMIN_PASSWORD_FILE=/run/secrets/famo_admin_hash
+
+WORKDIR /app
+COPY requirements.txt .
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: -r requirements.txt \
+    && python -m pip check \
+    && groupadd --system --gid 10001 famo \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin famo \
+    && install -d -o famo -g famo -m 0700 /var/lib/famo
+
+COPY backend/__init__.py backend/main.py backend/private_auth.py ./backend/
+COPY web/original.html web/runtime.js web/login.html ./web/
+COPY --from=browser-assets /vendor ./vendor/
+
+USER 10001:10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/health', timeout=3).status == 204"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-server-header", "--limit-concurrency", "32", "--workers", "1"]

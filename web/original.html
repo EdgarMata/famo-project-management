@@ -778,28 +778,47 @@ function confirmBox(msg, ok="Apagar"){
     $("#cb-ok", m).onclick = () => { closeModal(); res(true); };
   });
 }
+const vendor = $('meta[name="famo-vendor"]')?.content;
+const vendorUrl = (file, publicUrl) => vendor ? vendor + file : publicUrl;
+const scriptsLoading = new Map();
 function loadScript(src){
-  return new Promise((res, rej) => {
-    if ($(`script[src="${src}"]`)) return res();
-    const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Falha a carregar " + src));
-    document.head.appendChild(s);
-  });
+  if (!scriptsLoading.has(src)) {
+    scriptsLoading.set(src, new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => {
+        scriptsLoading.delete(src);
+        script.remove();
+        reject(new Error("Falha a carregar " + src));
+      };
+      document.head.appendChild(script);
+    }));
+  }
+  return scriptsLoading.get(src);
 }
-const XLSX_SRC = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+const XLSX_SRC = vendorUrl("xlsx.js", "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js");
 async function needXLSX(){ await loadScript(XLSX_SRC); return window.XLSX; }
+const PDFJS_ROOT = vendor || "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/";
+const PDFJS_BUILD = vendor ? vendor : PDFJS_ROOT + "legacy/build/";
+const PDF_OPTIONS = {
+  cMapUrl: PDFJS_ROOT + "cmaps/", cMapPacked: true,
+  standardFontDataUrl: PDFJS_ROOT + "standard_fonts/",
+  wasmUrl: PDFJS_ROOT + "wasm/", iccUrl: PDFJS_ROOT + "iccs/",
+  isEvalSupported: false, enableScripting: false
+};
 let pdfReady = null;
 function needPdf(){
   if (!pdfReady) pdfReady = (async () => {
-    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
-    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js");
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    return window.pdfjsLib;
-  })();
+    const lib = await import(PDFJS_BUILD + "pdf.min.mjs");
+    lib.GlobalWorkerOptions.workerSrc = PDFJS_BUILD + "pdf.worker.min.mjs";
+    return lib;
+  })().catch(error => { pdfReady = null; throw error; });
   return pdfReady;
 }
 async function openPdf(id){
   const lib = await needPdf();
-  return lib.getDocument({url: blobUrl(id), isEvalSupported:false}).promise;
+  return lib.getDocument({...PDF_OPTIONS, url: blobUrl(id)}).promise;
 }
 async function renderPdfPage(pdf, n, width){
   const page = await pdf.getPage(n);
@@ -809,7 +828,7 @@ async function renderPdfPage(pdf, n, width){
   const c = document.createElement("canvas");
   c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
   const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0,0,c.width,c.height);
-  await page.render({canvasContext: ctx, viewport: vp}).promise;
+  await page.render({canvas: c, canvasContext: ctx, viewport: vp}).promise;
   return c;
 }
 async function hydrateThumbs(){
@@ -1792,7 +1811,7 @@ function desenhoEscolha(a, btn, d){
     const b = e.target.closest("[data-dm]"); if (!b) return; cr.innerHTML = ""; desenhoPdf(a, btn, b.dataset.dm, d);
   };
 }
-const PDFLIB_SRC = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
+const PDFLIB_SRC = vendorUrl("pdf-lib.js", "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js");
 // acrescenta ao PDF uma ação que abre a janela de impressão quando o ficheiro é aberto
 async function pdfComImpressao(data){
   await loadScript(PDFLIB_SRC);
@@ -2229,7 +2248,7 @@ function pickFile(accept){
 // para passar pelo mesmo rowsToCodes do Excel. Cada valor vai para a coluna cujo título está mais perto (células centradas).
 async function pdfListaRows(file){
   const lib = await needPdf();
-  const pdf = await lib.getDocument({data: new Uint8Array(await file.arrayBuffer()), isEvalSupported:false}).promise;
+  const pdf = await lib.getDocument({...PDF_OPTIONS, data: new Uint8Array(await file.arrayBuffer())}).promise;
   const out = []; let centers = null;
   const norm = s => String(s||"").replace(/\s+/g, " ").trim();
   for (let pn = 1; pn <= pdf.numPages; pn++){
@@ -2695,12 +2714,19 @@ function artigoXlsx(a){
   aoa.merges = [...merges, ...aoa.merges];
   saveXlsx(`${safeName(a.ref)}_lista_corte.xlsx`, [["CORTE", aoa, [5,7,7,5,7,7,5,16,16,8,34,30,5,5,5,5,5,8]]]);
 }
-const JSPDF = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
-const AUTOTABLE = "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js";
+const JSPDF = vendorUrl("jspdf.js", "https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js");
+const AUTOTABLE = vendorUrl("jspdf-autotable.js", "https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js");
+
+async function loadPdfTable(){
+  await loadScript(JSPDF);
+  await loadScript(AUTOTABLE);
+  const {jsPDF} = window.jspdf;
+  if (!jsPDF.API.autoTable) window.jspdfAutoTable.applyPlugin(jsPDF);
+}
 async function artigoPdf(a){
   if (!downloads) return toast("Descarga indisponível nesta vista.");
   toast("A preparar o PDF…");
-  try{ await loadScript(JSPDF); await loadScript(AUTOTABLE); }catch(e){ return toast("Não consegui carregar o gerador de PDF."); }
+  try{ await loadPdfTable(); }catch(e){ return toast("Não consegui carregar o gerador de PDF."); }
   const doc = corteDocPdf(a);
   try{ await downloads.save({filename: `${safeName(a.ref)}_lista_corte.pdf`, data: doc.output("arraybuffer")}); }
   catch(e){ if (e && e.code !== "declined") toast("Não foi possível descarregar (" + (e.code||e.message) + ")."); }
@@ -2757,9 +2783,8 @@ function corteDocPdf(a, o = {}){
   return doc;
 }
 // PDF único: por cada artigo, a lista de corte com as quantidades multiplicadas seguida do desenho "10.<ref>"
-const PDFLIB = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
 async function listaCortePdf(d, linhasDe, onProg){
-  await loadScript(JSPDF); await loadScript(AUTOTABLE); await loadScript(PDFLIB);
+  await loadPdfTable(); await loadScript(PDFLIB_SRC);
   const {PDFDocument} = window.PDFLib;
   const out = await PDFDocument.create();
   const hoje = new Date().toLocaleDateString("pt-PT");
@@ -2860,19 +2885,22 @@ function corteItensAoa(itens){
   aoa.amarelo = rows.map((r, i) => r.amarelo ? i + 1 : -1).filter(i => i > 0);
   return aoa;
 }
-// Excel da lista de corte com as linhas a verificar a amarelo (ExcelJS escreve formatação; o SheetJS gratuito não)
-const EXCELJS_SRC = "https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js";
+// Excel da lista de corte com as linhas a verificar a amarelo.
+const CORTE_XLSX_SRC = vendorUrl("write-excel-file.js", "https://cdn.jsdelivr.net/npm/write-excel-file@4.1.12/bundle/write-excel-file.min.js");
 async function saveCorteXlsx(filename, aoa, widths){
   if (!downloads){ toast("Descarga indisponível nesta vista."); return; }
-  try{ await loadScript(EXCELJS_SRC); }catch(e){ toast("Não consegui carregar o gerador de Excel com cores; vai sem destaque."); return saveXlsx(filename, [["Lista de corte", aoa, widths]]); }
-  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet("Lista de corte");
-  ws.columns = widths.map(w => ({width: w}));
-  aoa.forEach(r => ws.addRow(r.slice()));
-  ws.getRow(1).font = {bold: true};
-  const amarelo = {type: "pattern", pattern: "solid", fgColor: {argb: "FFFFFF00"}};
-  for (const i of (aoa.amarelo || [])){ const row = ws.getRow(i + 1); for (let c = 1; c <= aoa[0].length; c++) row.getCell(c).fill = amarelo; }
-  const buf = await wb.xlsx.writeBuffer();
-  try{ await downloads.save({filename, data: new Blob([buf], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})}); }
+  try{ await loadScript(CORTE_XLSX_SRC); }catch(e){ toast("Não consegui carregar o gerador de Excel com cores; vai sem destaque."); return saveXlsx(filename, [["Lista de corte", aoa, widths]]); }
+  const highlighted = new Set(aoa.amarelo);
+  const rows = aoa.map((row, i) => Array.from({length: Math.max(aoa[0].length, row.length)}, (_, c) => {
+    const cell = {value: row[c] ?? ""};
+    if (i === 0) cell.fontWeight = "bold";
+    if (highlighted.has(i)) cell.backgroundColor = "#FFFF00";
+    return cell;
+  }));
+  try{
+    const data = await writeXlsxFile(rows, {sheet: "Lista de corte", columns: widths.map(width => ({width}))}).toBlob();
+    await downloads.save({filename, data});
+  }
   catch(e){ if (e && e.code !== "declined") toast("Não foi possível descarregar (" + (e.code||e.message) + ")."); }
 }
 function prodSheets(){

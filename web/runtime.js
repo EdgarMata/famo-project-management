@@ -2,11 +2,19 @@
 (() => {
   'use strict';
   const cols=['artigos','lojas','picagens','envios'],listeners=new Map();
+  const csrf = document.querySelector?.('meta[name="famo-csrf"]')?.content;
   let state=null,etag=null,polling=false,timer,mePromise,connected=true;
   const copy=x=>JSON.parse(JSON.stringify(x));
+  function checkSession(response){
+    if(csrf && response.status===401) window.location.replace('/login');
+    return response;
+  }
   async function api(path,options={}){
+    if(csrf && options.method && !['GET','HEAD'].includes(options.method)){
+      options={...options,headers:{...options.headers,'X-CSRF-Token':csrf}};
+    }
     let response;
-    try{response=await fetch(path,{credentials:'same-origin',...options});}
+    try{response=checkSession(await fetch(path,{credentials:'same-origin',...options}));}
     catch{throw Object.assign(new Error('Ligação perdida. Verifique a rede e tente novamente.'),{code:'unavailable'});}
     if(!response.ok){let error;try{error=(await response.json()).error;}catch{}throw Object.assign(new Error(error||'Não foi possível concluir o pedido.'),{code:response.status===401?'revoked':response.status>=500?'unavailable':'invalid_argument'});}
     return response.status===204?null:response.json();
@@ -20,7 +28,7 @@
     if(polling)return;
     polling=true;
     try{
-      const response=await fetch('/api/snapshot',{credentials:'same-origin',headers:!force&&etag?{'if-none-match':etag}:{}});
+      const response=checkSession(await fetch('/api/snapshot',{credentials:'same-origin',headers:!force&&etag?{'if-none-match':etag}:{}}));
       if(response.status===304){if(!connected){connected=true;for(const c of listeners.keys())notify(c);}return;}
       if(!response.ok)throw Object.assign(new Error('Ligação perdida'),{code:response.status===401?'revoked':'unavailable'});
       state=await response.json();etag=response.headers.get('etag');connected=true;
@@ -169,7 +177,7 @@
         for(const collection of cols)for(const d of snapshot.collections[collection]){records.push({collection,id:d.id,data:d.data});add('dados/'+collection+'/'+d.id+'.json',d.data);}
         const refs=articleAssets(records),manifest=[];let i=0;
         for(const [id,m]of refs){
-          status.textContent='A recolher ficheiro '+(++i)+' de '+refs.size+'…';const response=await fetch('/_blob/'+encodeURIComponent(id),{credentials:'same-origin'});
+          status.textContent='A recolher ficheiro '+(++i)+' de '+refs.size+'…';const response=checkSession(await fetch('/_blob/'+encodeURIComponent(id),{credentials:'same-origin'}));
           if(response.status===404){manifest.push({...m,resultado:'nao_disponivel',erro:'Ficheiro ausente na cópia importada',caminhoNoZip:null});continue;}
           if(!response.ok)throw new Error('Não foi possível exportar o ficheiro '+id+'.');
           const bytes=new Uint8Array(await response.arrayBuffer()),mime=response.headers.get('content-type'),ext=mime?.includes('pdf')?'pdf':mime?.includes('png')?'png':mime?.includes('webp')?'webp':mime?.includes('gif')?'gif':'jpg',path='ficheiros/'+id+'.'+ext;
@@ -185,5 +193,18 @@
   document.addEventListener('DOMContentLoaded',()=>{
     const sync=document.getElementById('sync');if(!sync)return;
     const button=document.createElement('button');button.type='button';button.className='btn sm';button.textContent='Dados';button.title='Importar e exportar a cópia completa';button.style.cssText='margin-left:auto;background:rgba(255,255,255,.1);color:var(--top-ink);border-color:rgba(255,255,255,.2)';button.onclick=openData;sync.before(button);
+    if(csrf){
+      const logout=document.createElement('button');
+      logout.type='button';
+      logout.className='btn sm';
+      logout.textContent='Terminar sessão';
+      logout.onclick=async()=>{
+        logout.disabled=true;
+        try{await api('/api/logout',{method:'POST'});window.location.replace('/login');}
+        catch(error){window.alert(error.message);}
+        finally{logout.disabled=false;}
+      };
+      sync.before(logout);
+    }
   });
 })();
