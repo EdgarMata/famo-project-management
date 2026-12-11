@@ -1,6 +1,5 @@
 # ==============================================================================
-# FAMO — Gestão de Projetos — Regras de exclusão Git
-# ==============================================================================
+# FAMO ??? Gest??o de Projetos ??? Regras de exclus??o Git
 
 # --- Ambiente e segredos (nunca versionar .env reais) ---
 .env
@@ -16,7 +15,6 @@ secrets/
 *.p12
 *.pfx
 *.jks
-
 # --- Node.js / Frontend ---
 node_modules/
 npm-debug.log*
@@ -34,7 +32,6 @@ build/
 coverage/
 playwright-report/
 test-results/
-
 # --- Python / Backend ---
 __pycache__/
 *.py[cod]
@@ -56,7 +53,6 @@ ENV/
 htmlcov/
 .tox/
 .nox/
-
 # --- Base de dados PostgreSQL e dados locais ---
 pgdata/
 postgres_data/
@@ -65,7 +61,6 @@ data/postgres/
 *.db
 *.sqlite
 *.sqlite3
-
 # --- Backups e dumps ---
 backups/
 backup/
@@ -78,8 +73,7 @@ backup/
 *.tar.gz
 *.tgz
 *.vhdx
-
-# --- Uploads, documentos técnicos reais e ficheiros CAD/CNC/LM ---
+# --- Uploads, documentos t??cnicos reais e ficheiros CAD/CNC/LM ---
 storage/
 uploads/
 documents/
@@ -107,12 +101,11 @@ exports/
 *.zip
 *.7z
 *.rar
-# Permitir futuros ficheiros sintéticos explicitamente colocados em fixtures/synthetic/
+# Permitir futuros ficheiros sint??ticos explicitamente colocados em fixtures/synthetic/
 !fixtures/
 !fixtures/synthetic/
 !fixtures/synthetic/**
-
-# --- Logs e ficheiros temporários ---
+# --- Logs e ficheiros tempor??rios ---
 logs/
 *.log
 tmp/
@@ -122,7 +115,6 @@ temp/
 *.swp
 *.swo
 *~
-
 # --- Sistema operativo e editores ---
 .DS_Store
 Thumbs.db
@@ -132,3 +124,10 @@ desktop.ini
 !.vscode/extensions.json
 !.vscode/settings.json
 *.code-workspace
+.wrangler/
+.env*
+data/
+*.sqlite3-wal
+*.sqlite3-shm
+
+/.openai/
