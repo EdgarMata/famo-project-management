@@ -25,8 +25,7 @@
 .famo-login p { color: #9c2525; }
 .famo-login p:empty { display: none; }
 
-.session-exit { color: inherit; background: none; border: 0; cursor: pointer; padding: 6px 0; }
-.session-exit:hover { text-decoration: underline; }
+.data-menu { margin-left: auto; background: rgb(255 255 255 / .1); color: var(--top-ink); border-color: rgb(255 255 255 / .2); }
 nav a[aria-disabled=true] { cursor: default; opacity: .7; }
 a.art { color: inherit; text-decoration: none; }
 .article-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }

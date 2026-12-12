@@ -127,7 +127,9 @@ function Catalogue({ onLogout }: { onLogout: () => void }) {
         <span className="sub">Gestão de Projectos</span>
       </div>
       <Navigation />
-      <div className="sync ok"><i aria-hidden="true" /><button className="session-exit" disabled={busy} onClick={() => void endSession()}>Terminar sessão</button></div>
+      <button type="button" className="btn sm data-menu" title="Migração pendente" disabled>Dados</button>
+      <button type="button" className="btn sm" disabled={busy} onClick={() => void endSession()}>Terminar sessão</button>
+      <div className="sync ok"><i aria-hidden="true" /><span>Sessão ativa</span></div>
     </div></header>
     <Navigation mobile />
     <main id="main">

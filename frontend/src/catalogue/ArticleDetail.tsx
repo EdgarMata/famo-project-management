@@ -34,7 +34,7 @@ export function ArticleDetail({ article }: { article: Article }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const { id, components, documents } = article;
   const thumbnail = documents.find((doc) => doc.kind === 'thumbnail');
-  const general = documents.filter((doc) => doc.kind === 'general');
+  const general = documents.filter((doc) => doc.kind !== 'component');
   const drawings = documents.filter((doc) => doc.kind === 'component');
   const printDrawing = general.find((doc) => doc.media_type === 'application/pdf');
   const steps = [...new Set([...article.assembly_steps, ...components.flatMap((row) => row.steps)])];
