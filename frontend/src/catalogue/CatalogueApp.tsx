@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useState } from 'react';
 import {
   ApiError, type Article, type ArticleCard, type ArticleFields, type Identity,
   copyArticle, createArticle, listArticles, logout, readArticle, removeArticle, updateArticle, whoAmI,
@@ -188,7 +188,9 @@ function Catalogue({ canWrite, onLogout }: { canWrite: boolean; onLogout: () => 
   </>;
 }
 
-export function CatalogueApp() {
+export function CatalogueApp({ Workspace }: {
+  Workspace?: ComponentType<{ identity: Identity; onLogout: () => void }>;
+} = {}) {
   const [identity, setIdentity] = useState<Identity | null | undefined>();
   const [failed, setFailed] = useState(false);
 
@@ -203,19 +205,20 @@ export function CatalogueApp() {
   }, []);
 
   function signedIn(session: Identity) {
-    window.history.replaceState(null, '', '/' + (currentArticle() ? window.location.hash : '#biblioteca'));
+    window.history.replaceState(null, '', '/' + window.location.search + (window.location.hash || (Workspace ? '#lojas' : '#biblioteca')));
     setIdentity(session);
   }
 
-  function signedOut() {
-    window.history.replaceState(null, '', '/login');
+  const signedOut = useCallback(() => {
+    window.history.replaceState(null, '', '/login' + window.location.search);
     setIdentity(null);
-  }
+  }, []);
 
   if (failed) return <main className="empty"><p role="alert">Não foi possível verificar a sessão.</p>
     <button className="btn" onClick={() => window.location.reload()}>Tentar novamente</button></main>;
   if (identity === undefined) return <main className="empty">A carregar dados…</main>;
   return identity
-    ? <Catalogue canWrite={identity.can_write_articles} onLogout={signedOut} />
+    ? Workspace ? <Workspace identity={identity} onLogout={signedOut} />
+      : <Catalogue canWrite={identity.can_write_articles} onLogout={signedOut} />
     : <Login onLogin={signedIn} />;
 }

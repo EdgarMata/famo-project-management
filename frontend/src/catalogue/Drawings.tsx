@@ -81,17 +81,19 @@ export interface Selection {
   index: number;
 }
 
-export function DrawingViewer({ articleId, reference, selection, close }: {
+export function DrawingViewer({ articleId, reference, selection, close, resolveUrl, onPrint }: {
   articleId: string;
   reference: string;
   selection: Selection;
   close: () => void;
+  resolveUrl?: (drawing: Drawing) => string;
+  onPrint?: (index: number, element: HTMLButtonElement) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [index, setIndex] = useState(selection.index);
   const [zoom, setZoom] = useState(false);
   const drawing = selection.documents[index];
-  const url = drawingUrl(articleId, drawing);
+  const url = resolveUrl ? resolveUrl(drawing) : drawingUrl(articleId, drawing);
   const count = selection.documents.length;
 
   useEffect(() => {
@@ -106,12 +108,13 @@ export function DrawingViewer({ articleId, reference, selection, close }: {
     <div className="modal view">
       <header>
         <h2 id="vw-t">{reference} · {drawing.name} ({index + 1}/{count})</h2>
-        <button className="btn sm" aria-label="Desenho anterior" onClick={() => setIndex((index + count - 1) % count)}>◂</button>
-        <button className="btn sm" aria-label="Desenho seguinte" onClick={() => setIndex((index + 1) % count)}>▸</button>
-        <a className="btn sm pri" href={url} target="_blank" rel="noopener" title="Abrir PDF para imprimir no navegador">🖨 Imprimir</a>
-        <button className="btn sm" aria-pressed={zoom} onClick={() => setZoom(!zoom)}>Zoom</button>
-        <a className="btn sm" href={url} target="_blank" rel="noopener">Abrir original</a>
-        <button className="btn ghost" aria-label="Fechar desenho" onClick={close}>✕</button>
+        <button className="btn sm" id="vw-prev" aria-label="Desenho anterior" onClick={() => setIndex((index + count - 1) % count)}>◂</button>
+        <button className="btn sm" id="vw-next" aria-label="Desenho seguinte" onClick={() => setIndex((index + 1) % count)}>▸</button>
+        {onPrint ? <button className="btn sm pri" onClick={(event) => onPrint(index, event.currentTarget)}>🖨 Imprimir</button>
+          : <a className="btn sm pri" href={url} target="_blank" rel="noopener" title="Abrir PDF para imprimir no navegador">🖨 Imprimir</a>}
+        <button className="btn sm" id="vw-zoom" aria-pressed={zoom} onClick={() => setZoom(!zoom)}>Zoom</button>
+        <a className="btn sm" href={url} target="_blank" rel="noopener" id="vw-open">Abrir original</a>
+        <button className="btn ghost" aria-label="Fechar desenho" data-vclose="" onClick={close}>✕</button>
       </header>
       <div className="body">
         <div className={'viewer' + (zoom ? ' zoom' : '')} id="vw">

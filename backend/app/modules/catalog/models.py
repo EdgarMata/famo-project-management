@@ -7,6 +7,7 @@ from sqlalchemy import (
     JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, String,
     UniqueConstraint, func, text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -17,6 +18,8 @@ class Article(Base):
     __table_args__ = (CheckConstraint("furniture_quantity > 0", name="quantity_positive"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    lacoste_id: Mapped[str | None] = mapped_column(String(500), unique=True)
+    lacoste_data: Mapped[dict | None] = mapped_column(JSONB)
     reference: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(180))
     category: Mapped[str] = mapped_column(String(100))
@@ -90,6 +93,9 @@ class Blob(Base):
     __tablename__ = "catalog_blob"
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
+    lacoste_id: Mapped[str | None] = mapped_column(String(500), unique=True)
+    lacoste_mime: Mapped[str | None] = mapped_column(String(32))
+    retain_until: Mapped[datetime | None]
     original_name: Mapped[str | None] = mapped_column(String(255))
     size_bytes: Mapped[int | None]
 
@@ -117,6 +123,7 @@ class Document(Base):
 
     id: Mapped[UUID] = mapped_column(ForeignKey("catalog_blob.id"), index=True)
     article_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article.id", ondelete="CASCADE"))
+    lacoste_data: Mapped[dict | None] = mapped_column(JSONB)
     component_id: Mapped[UUID | None]
     match_component_name: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     position: Mapped[int]

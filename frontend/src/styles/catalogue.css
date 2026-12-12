@@ -81,3 +81,17 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
 }
 
 .drawing-toast { white-space: pre-line; }
+
+.lacoste-backup {
+  max-width: 660px;
+  width: calc(100% - 32px);
+  max-height: 90vh;
+  padding: 24px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.lacoste-backup label { display: block; margin: 16px 0; }
+.lacoste-backup label[hidden] { display: none; }
+.lacoste-backup-note { font-size: 13px; margin-bottom: 0; }

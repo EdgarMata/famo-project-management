@@ -183,7 +183,7 @@ def test_readiness_endpoint_with_real_postgresql_available(pg_settings: Settings
 def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     pg_engine: Engine,
 ) -> None:
-    """Alembic must upgrade to 20261212_0005, downgrade cleanly, re-upgrade, and respect role separation."""
+    """Alembic must upgrade to 20261212_0006, downgrade cleanly, re-upgrade, and respect role separation."""
     migrator_env = _build_migrator_env()
 
     def run_alembic(*args: str) -> str:
@@ -200,7 +200,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261212_0005" in current_head
+    assert "20261212_0006" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -231,7 +231,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     assert "20261205_0001" not in run_alembic("current").strip()
 
     run_alembic("upgrade", "head")
-    assert "20261212_0005" in run_alembic("current")
+    assert "20261212_0006" in run_alembic("current")
 
     # When distinct migrator/app roles are active (as in Compose & CI), confirm runtime role has no DDL.
     if (

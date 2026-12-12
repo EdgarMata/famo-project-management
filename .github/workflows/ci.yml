@@ -17,6 +17,7 @@ on:
       - feat/fam-016a-biblioteca-consulta
       - feat/fam-016b-edicao-artigos
       - feat/fam-016c-gestao-desenhos
+      - feat/fam-016d-migracao-lacoste
 
 permissions:
   contents: read

@@ -36,8 +36,13 @@ FROM dev AS build
 USER node
 RUN npm run build
 
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS lacoste-vendor
+COPY scripts/vendor_lacoste.py /tmp/vendor_lacoste.py
+RUN python /tmp/vendor_lacoste.py /vendor
+
 # Isolated HTTPS frontend for the VPS loopback trial.
 FROM nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5 AS test-runtime
 COPY --chown=nginx:nginx --from=build /app/dist /usr/share/nginx/html
+COPY --chown=nginx:nginx --from=lacoste-vendor /vendor /usr/share/nginx/html/vendor/lacoste
 COPY nginx.test.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8443

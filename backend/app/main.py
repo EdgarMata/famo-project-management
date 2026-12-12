@@ -14,6 +14,7 @@ from app.core.logging import configure_logging
 from app.db.engine import create_db_engine
 from app.db.session import create_session_factory
 from app.modules.catalog.router import router as catalog_router
+from app.modules.lacoste.router import router as lacoste_router
 from app.modules.identity.admin import router as admin_router
 from app.modules.identity.password import PasswordService
 from app.modules.identity.rate_limit import LoginRateLimiter
@@ -95,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix=resolved_settings.api_prefix)
     application.include_router(admin_router, prefix=resolved_settings.api_prefix)
     application.include_router(catalog_router, prefix=resolved_settings.api_prefix)
+    application.include_router(lacoste_router, prefix=resolved_settings.api_prefix)
     return application
 
 

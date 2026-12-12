@@ -59,7 +59,7 @@ def add_drawing(
     asset_id = uuid4()
 
     # Flush database constraints before touching the volume. Commit only after the file exists.
-    db.add(Blob(id=asset_id, original_name=filename, size_bytes=len(data)))
+    db.add(Blob(id=asset_id, original_name=filename, size_bytes=len(data), lacoste_mime=media_type))
     db.flush()
     document = Document(
         id=asset_id, name=name, kind=kind, media_type=media_type,

@@ -2,7 +2,7 @@ const api = '/api/v1';
 
 export interface Identity {
   can_write_articles: boolean;
-  user: { username: string; display_name: string };
+  user: { id: string; username: string; display_name: string };
 }
 
 export interface Drawing {

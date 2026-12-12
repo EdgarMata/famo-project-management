@@ -3,13 +3,15 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
 afterEach(() => {
-  cleanup();
-  window.localStorage.clear();
-  delete document.documentElement.dataset.theme;
+  if (typeof window !== 'undefined') {
+    cleanup();
+    window.localStorage.clear();
+    delete document.documentElement.dataset.theme;
+  }
   vi.restoreAllMocks();
 });
 
-if (typeof window.matchMedia !== 'function') {
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     configurable: true,

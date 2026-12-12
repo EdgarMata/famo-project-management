@@ -10,6 +10,8 @@ from app.db.base import Base
 from app.modules.catalog import models as _catalog_models  # noqa: F401
 from app.modules.identity import models as _identity_models  # noqa: F401
 
+from app.modules.lacoste import models as _lacoste_models  # noqa: F401
+
 config = context.config
 
 if config.config_file_name is not None:

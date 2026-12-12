@@ -1021,3 +1021,102 @@ def test_drawing_upload_association_order_permissions_and_shared_removal(
 
     with auth_engine.connect() as conn:
         assert set(conn.scalars(select(Blob.id))) == {fixture_id(key) for key in ("thumb", "general", "assembly", "lateral", "base")}
+
+
+def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_rows(
+    auth_engine: Engine, auth_settings: Settings, tmp_path
+) -> None:
+    from hashlib import sha256
+
+    from app.modules.catalog.fixture import synthetic_pdf
+
+    settings = auth_settings.model_copy(update={"document_storage_path": str(tmp_path)})
+    base = "/api/v1/lacoste"
+    article, shop, item, asset = "LAC-ART-TESTE", "LAC-LOJA-TESTE", "linha-teste", "desenho-de-teste"
+    pdf = synthetic_pdf("Desenho sintetico", 200, 320)
+    password = uuid4().hex
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        for role in ("reader", "superadmin"):
+            create_user(
+                db, username=role, display_name=role, password=password,
+                password_service=PasswordService(settings), is_superadmin=role == "superadmin",
+            )
+
+    cut_row = {
+        "uid": "PECA-LOCAL-01", "peca": "LATERAL-1", "qtd": "2,5", "cf": "300,5", "lf": 100,
+        "ef": 19, "cc": 302, "lc": 101, "ec": 19, "placa": "Melamina 19 mm",
+        "grupo": "Melamina", "processo": ["corte", "orlagem"], "modulo": "BIESSE", "programa": "PECA01",
+    }
+    source = {
+        "ref": "FAM016D-01", "nome": "Bancada sintética", "dimensoes": "100 × 200 × 300",
+        "qtdMoveis": 2, "codigos": [cut_row], "desenhosGerais": [{"id": asset, "nome": "Desenho geral", "tipo": "pdf"}],
+        "componentes": [{"id": "componente-em-falta", "nome": "LATERAL-1", "tipo": "pdf"}],
+    }
+    records = [
+        {"collection": "artigos", "id": article, "data": source},
+        {"collection": "lojas", "id": shop, "data": {
+            "nome": "Loja sintética", "estado": "Em produção", "itens": [{"uid": item, "artigoId": article, "qtd": 3}],
+        }},
+        {"collection": "picagens", "id": f"{shop}~{item}~corte", "data": {
+            "lojaId": shop, "itemUid": item, "artigoId": article, "setor": "corte", "comps": {"PECA-LOCAL-01": {"qtd": 2}},
+        }},
+        {"collection": "envios", "id": "envio-teste", "data": {
+            "lojaId": shop, "itemUid": item, "artigoId": article, "qtd": 1, "tipo": "artigo",
+        }},
+    ]
+    with TestClient(create_app(settings)) as client:
+        origin = {"Origin": str(client.base_url)}
+
+        def csrf_headers() -> dict:
+            return {**origin, CSRF_HEADER_NAME: _bootstrap_csrf(client)}
+
+        def sign_in(role: str) -> dict:
+            result = client.post(
+                "/api/v1/auth/login",
+                json={"username": role, "password": password}, headers=csrf_headers(),
+            )
+            assert result.status_code == 200
+            return csrf_headers()
+
+        assert client.get(base + "/snapshot").status_code == 401
+        admin = sign_in("superadmin")
+        assert client.put(base + "/assets/" + asset, content=pdf, headers={
+            **admin, "X-File-Name": "sintetico.pdf",
+        }).status_code == 200
+        loaded = client.post(base + "/import/docs", json={"records": records}, headers=admin)
+        assert loaded.status_code == 200
+        assert loaded.json() == {"written": 4, "skipped": 0}
+        snapshot = client.get(base + "/snapshot")
+        assert client.get(base + "/snapshot", headers={"If-None-Match": snapshot.headers["ETag"]}).status_code == 304
+        payload = snapshot.json()["collections"]
+        for record in records:
+            saved = next(row for row in payload[record["collection"]] if row["id"] == record["id"])
+            assert saved["data"] == record["data"] or record["collection"] == "artigos"
+        article_snapshot = next(row["data"] for row in payload["artigos"] if row["id"] == article)
+        assert article_snapshot["codigos"] == [cut_row]
+        assert article_snapshot["componentes"] == source["componentes"]
+        catalogue_record = next(row for row in client.get("/api/v1/articles").json() if row["reference"] == source["ref"])
+        assert catalogue_record["component_count"] == 1
+        assert sha256(client.get(base + "/assets/" + asset).content).digest() == sha256(pdf).digest()
+        assert client.get(base + "/assets/componente-em-falta").status_code == 404
+
+        again = client.post(base + "/import/docs", json={"records": records}, headers=admin)
+        assert again.json() == {"written": 0, "skipped": 4}
+        assert client.get(base + "/snapshot").json() == snapshot.json()
+
+        duplicate = {**source, "ref": "FAM016D-02", "nome": "Cópia sintética"}
+        assert client.put(base + "/docs/artigos/copia-local", json=duplicate, headers=admin).status_code == 204
+        assert client.delete(base + "/docs/artigos/" + article, headers=admin).status_code == 204
+        assert client.get(base + "/snapshot").json()["collections"]["lojas"][0]["data"]["itens"][0]["artigoId"] == article
+        assert client.get(base + "/assets/" + asset).content == pdf
+
+        reader = sign_in("reader")
+        assert client.get(base + "/assets/" + asset).status_code == 200
+        assert client.delete(base + "/docs/lojas/" + shop, headers=reader).status_code == 403
+        assert client.post(base + "/import/docs", json={"records": records}, headers=reader).status_code == 403
+        admin = sign_in("superadmin")
+        assert client.delete(base + "/docs/artigos/copia-local", headers=admin).status_code == 204
+        assert client.get(base + "/assets/" + asset).status_code == 404
+        for record in records[1:]:
+            response = client.delete(base + "/docs/" + record["collection"] + "/" + record["id"], headers=admin)
+            assert response.status_code == 204

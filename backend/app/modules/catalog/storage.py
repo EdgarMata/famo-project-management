@@ -1,10 +1,11 @@
 """Private file storage shared by multiple article drawing links."""
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -42,10 +43,12 @@ def write_asset(path: Path, data: bytes) -> None:
 def collect_unused_files(db: Session, root: Path) -> None:
     """Remove unreferenced files after their catalogue changes have committed."""
     used = select(Document.id).where(Document.id == Blob.id).exists()
-    orphan_ids = db.scalars(select(Blob.id).where(~used).order_by(Blob.id)).all()
+    orphan_ids = db.scalars(select(Blob.id).where(~used, or_(Blob.retain_until.is_(None), Blob.retain_until <= func.now())).order_by(Blob.id)).all()
     for asset_id in orphan_ids:
         blob = db.scalar(select(Blob).where(Blob.id == asset_id).with_for_update())
-        if blob is None or db.scalar(select(Document.id).where(Document.id == asset_id).limit(1)) is not None:
+        if blob is None or (blob.retain_until and blob.retain_until > datetime.now(UTC)):
+            continue
+        if db.scalar(select(Document.id).where(Document.id == asset_id).limit(1)) is not None:
             continue
         try:
             (root / str(asset_id)).unlink(missing_ok=True)

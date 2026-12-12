@@ -15,6 +15,7 @@ import './styles/lacoste.css';
 import './styles/catalogue.css';
 
 import { CatalogueApp } from './catalogue/CatalogueApp';
+import { LacosteWorkspace } from './lacoste/LacosteWorkspace';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -23,6 +24,6 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <CatalogueApp />
+    <CatalogueApp Workspace={LacosteWorkspace} />
   </StrictMode>,
 );

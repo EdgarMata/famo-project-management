@@ -132,7 +132,7 @@ def seed_catalogue(settings: Settings) -> None:
                 if not path.exists():
                     write_asset(path, data)
                 if db.get(Blob, doc_id) is None:
-                    db.add(Blob(id=doc_id))
+                    db.add(Blob(id=doc_id, lacoste_mime=media_type))
                     db.flush()
                 if db.get(Document, (article_id, doc_id)) is None:
                     db.add(Document(
