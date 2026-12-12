@@ -4,16 +4,18 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
-import '@fontsource/ibm-plex-sans/700.css';
+import '@fontsource/ibm-plex-sans-condensed/500.css';
+import '@fontsource/ibm-plex-sans-condensed/600.css';
+import '@fontsource/ibm-plex-sans-condensed/700.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
 
-import './styles/tokens.css';
-import './styles/global.css';
-import './styles/layout.css';
+import './styles/lacoste.css';
+import './styles/catalogue.css';
 
-import { App } from './app/App';
+import { CatalogueApp } from './catalogue/CatalogueApp';
+import { LacosteWorkspace } from './lacoste/LacosteWorkspace';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -22,6 +24,6 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    <CatalogueApp Workspace={LacosteWorkspace} />
   </StrictMode>,
 );

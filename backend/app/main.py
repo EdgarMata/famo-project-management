@@ -13,6 +13,12 @@ from app.core.errors import register_exception_handlers, resolve_correlation_id
 from app.core.logging import configure_logging
 from app.db.engine import create_db_engine
 from app.db.session import create_session_factory
+from app.modules.catalog.router import router as catalog_router
+from app.modules.lacoste.router import router as lacoste_router
+from app.modules.identity.admin import router as admin_router
+from app.modules.identity.password import PasswordService
+from app.modules.identity.rate_limit import LoginRateLimiter
+from app.modules.identity.router import router as auth_router
 
 logger = logging.getLogger("app.http")
 
@@ -53,6 +59,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = resolved_settings
     application.state.db_engine = db_engine
     application.state.session_factory = session_factory
+    application.state.password_service = PasswordService(resolved_settings)
+    application.state.login_rate_limiter = LoginRateLimiter(
+        window_seconds=resolved_settings.auth_rate_limit_window_seconds,
+        max_account_attempts=resolved_settings.auth_rate_limit_account_attempts,
+        max_ip_attempts=resolved_settings.auth_rate_limit_ip_attempts,
+    )
 
     @application.middleware("http")
     async def correlation_and_logging_middleware(
@@ -81,6 +93,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(application)
     application.include_router(system_router)
+    application.include_router(auth_router, prefix=resolved_settings.api_prefix)
+    application.include_router(admin_router, prefix=resolved_settings.api_prefix)
+    application.include_router(catalog_router, prefix=resolved_settings.api_prefix)
+    application.include_router(lacoste_router, prefix=resolved_settings.api_prefix)
     return application
 
 

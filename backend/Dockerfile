@@ -51,3 +51,7 @@ COPY --chown=famo:famo tests ./tests
 
 USER famo
 CMD ["pytest", "-v"]
+
+# Test installation bootstrap is readable regardless of source archive permissions.
+FROM postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a AS test-postgres
+COPY --chmod=0755 scripts/postgres-init-app-role.sh /docker-entrypoint-initdb.d/01-init-app-role.sh

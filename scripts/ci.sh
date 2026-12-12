@@ -493,8 +493,9 @@ stage_backend() {
 
   local pg_admin_env="${CI_TMP_DIR}/backend-pg.env"
   local pg_app_env="${CI_TMP_DIR}/backend-app.env"
-  local pg_admin_pass pg_app_pass
+  local pg_admin_pass pg_migrate_pass pg_app_pass
   pg_admin_pass="$(gen_secret)"
+  pg_migrate_pass="$(gen_secret)"
   pg_app_pass="$(gen_secret)"
 
   (
@@ -503,10 +504,12 @@ stage_backend() {
 POSTGRES_DB=postgres
 POSTGRES_USER=famo_ci_admin
 POSTGRES_PASSWORD=${pg_admin_pass}
-POSTGRES_INITDB_ARGS=--encoding=UTF8
+POSTGRES_INITDB_ARGS=--encoding=UTF8 --no-sync
 TZ=UTC
 PGTZ=UTC
 FAMO_APP_DB=famo_ci_test
+FAMO_MIGRATE_USER=famo_ci_migrator
+FAMO_MIGRATE_PASSWORD=${pg_migrate_pass}
 FAMO_APP_USER=famo_ci_app
 FAMO_APP_PASSWORD=${pg_app_pass}
 EOF
@@ -516,6 +519,9 @@ POSTGRES_PORT=5432
 POSTGRES_DB=famo_ci_test
 POSTGRES_USER=famo_ci_app
 POSTGRES_PASSWORD=${pg_app_pass}
+POSTGRES_MIGRATE_USER=famo_ci_migrator
+POSTGRES_MIGRATE_PASSWORD=${pg_migrate_pass}
+DB_CONNECT_TIMEOUT_SECONDS=15
 EOF
   )
 
@@ -596,7 +602,7 @@ pg_skipped = []
 for tc in testcases:
     cls = tc.attrib.get("classname", "")
     name = tc.attrib.get("name", "")
-    is_pg = "test_persistence_integration" in cls
+    is_pg = "_integration" in cls
     skip_el = tc.find("skipped")
     if tc.find("failure") is not None:
         failures += 1
@@ -743,7 +749,7 @@ main() {
   require_cmd sha256sum
   require_cmd timeout
 
-  if ! docker info >/dev/null 2>&1; then
+  if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
     printf 'ERRO: Docker Engine indisponível.\n' >&2
     exit 1
   fi

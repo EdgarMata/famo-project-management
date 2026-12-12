@@ -7,6 +7,10 @@ from sqlalchemy import create_engine, pool
 
 from app.core.config import Settings
 from app.db.base import Base
+from app.modules.catalog import models as _catalog_models  # noqa: F401
+from app.modules.identity import models as _identity_models  # noqa: F401
+
+from app.modules.lacoste import models as _lacoste_models  # noqa: F401
 
 config = context.config
 

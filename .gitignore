@@ -132,3 +132,6 @@ desktop.ini
 !.vscode/extensions.json
 !.vscode/settings.json
 *.code-workspace
+
+# Generated Lacoste browser dependencies for local development
+/frontend/public/vendor/lacoste/

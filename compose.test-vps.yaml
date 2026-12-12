@@ -1,0 +1,106 @@
+name: famo-016a-test
+
+x-database: &database
+  POSTGRES_HOST: db
+  POSTGRES_DB: famo_016a
+  APP_ENV: staging
+  OPENAPI_ENABLED: "false"
+
+services:
+  db:
+    image: famo-016a-postgres:${FAMO_TEST_RELEASE:?Indique o SHA da instalação}
+    build:
+      context: ./backend
+      target: test-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: famo_016a_owner
+      POSTGRES_PASSWORD: ${FAMO_TEST_DB_ADMIN_PASSWORD:?Defina a credencial do servidor PostgreSQL}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+      FAMO_APP_DB: famo_016a
+      FAMO_MIGRATE_USER: famo_016a_migrate
+      FAMO_MIGRATE_PASSWORD: ${FAMO_TEST_DB_MIGRATE_PASSWORD:?Defina a credencial de migração}
+      FAMO_APP_USER: famo_016a_runtime
+      FAMO_APP_PASSWORD: ${FAMO_TEST_DB_RUNTIME_PASSWORD:?Defina a credencial da API}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$${FAMO_APP_PASSWORD}\" psql -h 127.0.0.1 -U \"$${FAMO_APP_USER}\" -d \"$${FAMO_APP_DB}\" -tAc 'SELECT 1' | grep -qx 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  migrate:
+    image: famo-016a-backend:${FAMO_TEST_RELEASE:?Indique o SHA da instalação}
+    build:
+      context: ./backend
+      target: runtime
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *database
+      POSTGRES_USER: famo_016a_migrate
+      POSTGRES_PASSWORD: ${FAMO_TEST_DB_MIGRATE_PASSWORD:?Defina a credencial de migração}
+    networks: [database]
+    command: ["alembic", "upgrade", "head"]
+
+  backend:
+    pull_policy: never
+    image: famo-016a-backend:${FAMO_TEST_RELEASE:?Indique o SHA da instalação}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *database
+      POSTGRES_USER: famo_016a_runtime
+      POSTGRES_PASSWORD: ${FAMO_TEST_DB_RUNTIME_PASSWORD:?Defina a credencial da API}
+      SESSION_COOKIE_NAME: __Host-famo016a-session
+      CSRF_COOKIE_NAME: __Host-famo016a-csrf
+      AUTH_COOKIE_SAMESITE: strict
+      AUTH_TRUSTED_ORIGINS: https://127.0.0.1:18160
+    volumes:
+      - drawings:/var/lib/famo/documents
+    networks: [app, database]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  frontend:
+    image: famo-016a-frontend:${FAMO_TEST_RELEASE:?Indique o SHA da instalação}
+    build:
+      context: ./frontend
+      target: test-runtime
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18160:8443"
+    volumes:
+      - ${FAMO_TEST_TLS_DIR:?Indique o diretório do certificado de ensaio}:/run/famo-tls:ro
+    networks: [app]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:8443/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+networks:
+  app:
+  database:
+    internal: true
+
+volumes:
+  pgdata:
+  drawings:

@@ -1,0 +1,97 @@
+/* Layout additions for the private session and read-only React implementation. */
+html:has(.famo-login) { font-size: 16px; }
+.famo-login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: #f3f5f2;
+  color: #0e2b22;
+  color-scheme: light;
+  font: 16px system-ui, sans-serif;
+}
+.famo-login * { box-sizing: content-box; }
+.famo-login main {
+  display: block;
+  width: min(22rem, calc(100% - 5rem));
+  padding: 2rem !important;
+  background: white;
+  border: 1px solid #d5ded8;
+  border-radius: .75rem;
+}
+.famo-login h1 { font: bold 1.4rem system-ui, sans-serif; margin: 0 0 1.5rem; letter-spacing: normal; text-wrap: initial; }
+.famo-login form, .famo-login label { display: grid; gap: .45rem; }
+.famo-login form { gap: 1rem; }
+.famo-login input, .famo-login button { font: inherit; padding: .65rem; border: 1px solid #8a9e93; border-radius: .4rem; }
+.famo-login button { background: #0e5a43; color: white; cursor: pointer; }
+.famo-login p { color: #9c2525; }
+.famo-login p:empty { display: none; }
+
+.data-menu { margin-left: auto; background: rgb(255 255 255 / .1); color: var(--top-ink); border-color: rgb(255 255 255 / .2); }
+nav a[aria-disabled=true] { cursor: default; opacity: .7; }
+a.art { color: inherit; text-decoration: none; }
+.article-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.article-reference { color: var(--accent); font-weight: 600; }
+.article-description { margin: 0; white-space: pre-wrap; }
+.component-drawings { margin-top: 8px; }
+.cut-table { min-width: 1500px; }
+.cut-table .cell span { display: block; padding: 3px 4px; white-space: nowrap; }
+.fl-rev input { width: 70px; }
+button.drawing-thumb { border: 0; padding: 0; width: 100%; }
+.pdf-thumb-pages { display: contents; }
+.pdf-thumb-pages canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.pdf-pages { display: contents; }
+.viewer:not(.zoom) canvas { width: 100%; }
+.viewer.zoom { align-items: flex-start; }
+.drawing-dialog { border: 0; padding: 0; max-width: min(1300px, calc(100% - 32px)); max-height: calc(100% - 32px); background: transparent; color: var(--ink); }
+.drawing-dialog .modal { width: min(1300px, calc(100vw - 32px)); }
+.drawing-dialog::backdrop { background: rgba(15, 24, 20, .58); }
+
+@media (max-width: 720px) {
+  .drawing-dialog, .drawing-dialog .modal { width: 100%; height: 100%; max-width: 100%; max-height: 100%; margin: 0; }
+  .drawing-dialog .modal header { flex-wrap: wrap; }
+  .drawing-dialog .modal header h2 { flex-basis: 100%; }
+  .viewer { padding: 10px; }
+}
+
+.article-dialog {
+  inset: 40px 0 auto;
+  margin: 0 auto;
+  width: min(560px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 80px);
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 20px 60px rgb(0 0 0 / .3);
+}
+.article-dialog::backdrop { background: rgb(10 15 12 / .45); }
+.article-dialog-error { color: var(--bad); }
+.article-dialog-error, .article-confirmation { margin: 0; }
+
+@media (max-width: 720px) {
+  .article-dialog {
+    inset: 0;
+    height: 100%;
+    max-height: 100%;
+    width: 100%;
+    border-radius: 0;
+  }
+}
+
+.drawing-toast { white-space: pre-line; }
+
+.lacoste-backup {
+  max-width: 660px;
+  width: calc(100% - 32px);
+  max-height: 90vh;
+  padding: 24px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.lacoste-backup label { display: block; margin: 16px 0; }
+.lacoste-backup label[hidden] { display: none; }
+.lacoste-backup-note { font-size: 13px; margin-bottom: 0; }

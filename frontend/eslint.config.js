@@ -25,4 +25,11 @@ export default tseslint.config(
       ],
     },
   },
+
+  // Reports still use the translated Lacoste browser routines until equivalence is signed off.
+  { files: ['src/lacoste/workflows.ts'], rules: {
+    '@typescript-eslint/ban-ts-comment': 'off',
+    '@typescript-eslint/no-unused-vars': 'off',
+    'no-empty': 'off',
+  } },
 );

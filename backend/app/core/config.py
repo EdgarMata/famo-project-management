@@ -9,6 +9,15 @@ from sqlalchemy.engine import URL
 
 AppEnvironment = Literal["development", "test", "staging", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+CookieSameSite = Literal["lax", "strict"]
+
+_DEFAULT_DEV_TRUSTED_ORIGINS: tuple[str, ...] = (
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://testserver",
+)
 
 
 class Settings(BaseSettings):
@@ -41,7 +50,27 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0, le=100)
     db_pool_timeout_seconds: int = Field(default=5, ge=1, le=60)
     db_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
+    document_storage_path: str = "/var/lib/famo/documents"
     db_required: bool | None = Field(default=None)
+
+    # Authentication, sessions, cookies, CSRF, password policy, and login rate limiting (FAM-013A)
+    session_cookie_name: str = Field(default="famo_session", min_length=1, max_length=64)
+    csrf_cookie_name: str = Field(default="famo_csrf", min_length=1, max_length=64)
+    session_ttl_minutes: int = Field(default=480, ge=5, le=43200)
+    session_idle_timeout_minutes: int = Field(default=60, ge=1, le=43200)
+    session_touch_interval_seconds: int = Field(default=60, ge=0, le=3600)
+    auth_cookie_secure: bool | None = Field(default=None)
+    auth_cookie_samesite: CookieSameSite = Field(default="lax")
+    auth_cookie_path: str = Field(default="/", min_length=1, max_length=128)
+    auth_trusted_origins: str = Field(default="")
+    auth_password_min_length: int = Field(default=12, ge=12, le=64)
+    auth_password_max_length: int = Field(default=128, ge=64, le=1024)
+    auth_argon2_time_cost: int = Field(default=3, ge=2, le=10)
+    auth_argon2_memory_cost: int = Field(default=65536, ge=19456, le=524288)
+    auth_argon2_parallelism: int = Field(default=2, ge=1, le=8)
+    auth_rate_limit_window_seconds: int = Field(default=300, ge=10, le=3600)
+    auth_rate_limit_account_attempts: int = Field(default=5, ge=1, le=100)
+    auth_rate_limit_ip_attempts: int = Field(default=20, ge=1, le=500)
 
     @field_validator("app_env", mode="before")
     @classmethod
@@ -79,6 +108,23 @@ class Settings(BaseSettings):
             return cleaned if cleaned else None
         return value
 
+    @field_validator("auth_cookie_samesite", mode="before")
+    @classmethod
+    def _normalize_cookie_samesite(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @field_validator("auth_cookie_path", mode="before")
+    @classmethod
+    def _normalize_cookie_path(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned.startswith("/"):
+                raise ValueError("AUTH_COOKIE_PATH deve começar por '/'.")
+            return cleaned
+        return value
+
     @field_validator("postgres_password", mode="before")
     @classmethod
     def _normalize_optional_db_password(cls, value: object) -> object:
@@ -91,6 +137,26 @@ class Settings(BaseSettings):
         if self.app_env == "production" and self.app_debug:
             raise ValueError(
                 "O modo debug (APP_DEBUG) não pode estar ativo em ambiente de produção."
+            )
+
+        if self.app_env in {"staging", "production"} and self.auth_cookie_secure is False:
+            raise ValueError(
+                "AUTH_COOKIE_SECURE=false não é permitido em ambientes staging ou production."
+            )
+
+        if self.session_idle_timeout_minutes > self.session_ttl_minutes:
+            raise ValueError(
+                "SESSION_IDLE_TIMEOUT_MINUTES não pode exceder SESSION_TTL_MINUTES."
+            )
+
+        if self.auth_password_min_length > self.auth_password_max_length:
+            raise ValueError(
+                "AUTH_PASSWORD_MIN_LENGTH não pode exceder AUTH_PASSWORD_MAX_LENGTH."
+            )
+
+        if self.session_cookie_name == self.csrf_cookie_name:
+            raise ValueError(
+                "SESSION_COOKIE_NAME e CSRF_COOKIE_NAME devem ser distintos."
             )
 
         db_fields = (
@@ -106,6 +172,29 @@ class Settings(BaseSettings):
                 "POSTGRES_DB, POSTGRES_USER e POSTGRES_PASSWORD em conjunto."
             )
         return self
+
+    @property
+    def is_auth_cookie_secure(self) -> bool:
+        """Require Secure cookies in staging/production; allow HTTP only in dev/test."""
+        if self.app_env in {"staging", "production"}:
+            return True
+        if self.auth_cookie_secure is not None:
+            return self.auth_cookie_secure
+        return False
+
+    @property
+    def trusted_origins(self) -> tuple[str, ...]:
+        """Return normalized trusted origins for CSRF Origin/Referer checks."""
+        configured = tuple(
+            origin.strip().rstrip("/")
+            for origin in self.auth_trusted_origins.split(",")
+            if origin.strip()
+        )
+        if configured:
+            return configured
+        if self.app_env in {"development", "test"}:
+            return _DEFAULT_DEV_TRUSTED_ORIGINS
+        return ()
 
     @property
     def is_openapi_enabled(self) -> bool:
