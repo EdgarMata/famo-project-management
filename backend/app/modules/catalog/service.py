@@ -1,7 +1,6 @@
 """Article writes and cleanup of files with no remaining catalogue links."""
 
 from datetime import UTC, datetime
-import logging
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -11,10 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.errors import AppError
-from app.modules.catalog.models import Article, Blob, Component, Document
+from app.modules.catalog.models import Article, Component, Document
 from app.modules.catalog.schemas import ArticleRead, ArticleWrite
 
-logger = logging.getLogger("app.catalog")
+from app.modules.catalog.storage import collect_unused_files
 
 # Technical fields of the cut-list row that the Lacoste copy preserves.
 _component_fields = (
@@ -95,6 +94,7 @@ def duplicate_article(db: Session, article_id: UUID, fields: ArticleWrite) -> Ar
         Document(
             id=doc.id, component_id=doc.component_id, position=doc.position,
             kind=doc.kind, name=doc.name, media_type=doc.media_type,
+            match_component_name=doc.match_component_name,
         )
         for doc in source.documents
     ]
@@ -109,17 +109,4 @@ def delete_article(db: Session, article_id: UUID, root: Path) -> None:
     db.delete(article)
     db.commit()
 
-    used = select(Document.id).where(Document.id == Blob.id).exists()
-    orphan_ids = db.scalars(select(Blob.id).where(~used).order_by(Blob.id)).all()
-    for asset_id in orphan_ids:
-        blob = db.scalar(select(Blob).where(Blob.id == asset_id).with_for_update())
-        if blob is None or db.scalar(select(Document.id).where(Document.id == asset_id).limit(1)) is not None:
-            continue
-        try:
-            (root / str(asset_id)).unlink(missing_ok=True)
-        except OSError:
-            # Keep its record so a later deletion can retry the cleanup.
-            logger.warning("Não foi possível remover um ficheiro de desenho sem referências.", exc_info=True)
-        else:
-            db.delete(blob)
-    db.commit()
+    collect_unused_files(db, root)

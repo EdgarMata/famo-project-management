@@ -3,7 +3,6 @@
 from datetime import date
 from pathlib import Path
 from struct import pack
-from tempfile import NamedTemporaryFile
 from uuid import NAMESPACE_URL, UUID, uuid5
 import zlib
 
@@ -13,6 +12,7 @@ from app.core.config import Settings
 from app.db.engine import create_db_engine
 from app.db.session import create_session_factory, transactional_session
 from app.modules.catalog.models import Article, Blob, Component, Document, Material
+from app.modules.catalog.storage import write_asset
 
 
 def fixture_id(name: str) -> UUID:
@@ -86,17 +86,6 @@ def assets() -> list[tuple[str, str, str | None, str, str, bytes]]:
     ]
 
 
-def _write_asset(path: Path, data: bytes) -> None:
-    with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        temp = Path(handle.name)
-        try:
-            handle.write(data)
-            handle.close()
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
-
-
 def seed_catalogue(settings: Settings) -> None:
     if settings.app_env == "production":
         raise RuntimeError("A amostra de ensaio só pode ser provisionada fora de produção.")
@@ -118,10 +107,11 @@ def seed_catalogue(settings: Settings) -> None:
                     list_date=date(2026, 12, 12), updated_on=date(2026, 12, 12), revision="01",
                     assembly_steps=["montagem", "embalagem"],
                 ))
-                db.add(Material(
-                    id=material_id, name="Melamina 19 mm",
-                    cut_group="Painel de ensaio · Melamina 19 mm", kind="Melamina",
-                ))
+                if db.get(Material, material_id) is None:
+                    db.add(Material(
+                        id=material_id, name="Melamina 19 mm",
+                        cut_group="Painel de ensaio · Melamina 19 mm", kind="Melamina",
+                    ))
                 db.flush()
                 for position, (code, notes, qty, length) in enumerate(
                     [("LAT-01", "Lateral de ensaio", 2, 600), ("BAS-01", "Base de ensaio", 1, 760)], 1
@@ -140,7 +130,7 @@ def seed_catalogue(settings: Settings) -> None:
                 doc_id = fixture_id(key)
                 path = root / str(doc_id)
                 if not path.exists():
-                    _write_asset(path, data)
+                    write_asset(path, data)
                 if db.get(Blob, doc_id) is None:
                     db.add(Blob(id=doc_id))
                     db.flush()

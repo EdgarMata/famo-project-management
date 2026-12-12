@@ -112,8 +112,8 @@ export function ArticleForm({ mode, article, save, close, onUnauthorized }: {
   </Modal>;
 }
 
-export function DeleteArticle({ article, remove, close, onUnauthorized }: {
-  article: Article;
+export function ConfirmRemoval({ description, remove, close, onUnauthorized }: {
+  description: ReactNode;
   remove: () => Promise<void>;
   close: () => void;
   onUnauthorized: () => void;
@@ -137,11 +137,22 @@ export function DeleteArticle({ article, remove, close, onUnauthorized }: {
 
   return <Modal title="Confirmar" close={close} locked={busy}>
     <div className="body">
-      <p className="article-confirmation">Apagar o artigo <b>{article.reference} · {article.name}</b>, os seus desenhos e a lista de corte?</p>
+      <p className="article-confirmation">{description}</p>
       {message && <p className="article-dialog-error" role="alert">{message}</p>}
     </div>
     <footer><button className="btn" type="button" onClick={close} disabled={busy}>Cancelar</button>
       <button className="btn pri" type="button" onClick={() => void confirm()} disabled={busy}>Apagar</button>
     </footer>
   </Modal>;
+}
+
+export function DeleteArticle(props: {
+  article: Article;
+  remove: () => Promise<void>;
+  close: () => void;
+  onUnauthorized: () => void;
+}) {
+  const { article, ...actions } = props;
+  return <ConfirmRemoval {...actions}
+    description={<>Apagar o artigo <b>{article.reference} · {article.name}</b>, os seus desenhos e a lista de corte?</>} />;
 }

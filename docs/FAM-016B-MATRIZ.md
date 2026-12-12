@@ -20,3 +20,5 @@ Validação em 12 de dezembro de 2026 no SHA `ebb93fb8ee4a94bb99b6521643fe705dd3
 - PostgreSQL exige referências únicas. O formulário permite alterar a referência sugerida sem mudar o identificador do artigo de origem.
 - A migração `20261212_0004` mantém os identificadores e caminhos dos ficheiros existentes. A revisão anterior só pode ser aplicada se o catálogo for representável nela. O downgrade é recusado quando existem identificadores partilhados ou artigos com data de lista de corte em branco.
 - O carregamento de desenhos, a importação em massa e a edição de listas de corte continuam nas respetivas entregas.
+
+Os casos de gestão de desenhos da entrega seguinte estão em [FAM-016C-MATRIZ.md](FAM-016C-MATRIZ.md).

@@ -1,8 +1,12 @@
 import { Fragment, useState } from 'react';
 
-import { type Article, type Component, drawingUrl } from './api';
-import type { ArticleAction } from './ArticleDialog';
-import { DrawingCards, DrawingViewer, type Selection, Thumbnail } from './Drawings';
+import {
+  type Article, type Component, type Drawing, drawingUrl, moveDrawingForward, removeDrawing, renameDrawing,
+} from './api';
+import { type ArticleAction, ConfirmRemoval } from './ArticleDialog';
+import { DrawingCards } from './DrawingCards';
+import { DrawingViewer, type Selection, Thumbnail } from './Drawings';
+import { useDrawingCommands } from './useDrawingCommands';
 
 const sectors = [
   ['corte', 'Corte', 'COR'], ['folha', 'Folha', 'FOL'], ['esquadrejadora', 'Esquadrejadora', 'ESQ'],
@@ -30,15 +34,18 @@ type Tab = (typeof tabs)[number][0];
 
 const pending = 'Disponível na aplicação original. Migração pendente.';
 
-export function ArticleDetail({ article, canWrite, onAction }: {
+export function ArticleDetail({ article, canWrite, onAction, onChange, onUnauthorized }: {
   article: Article;
   canWrite: boolean;
   onAction: (action: ArticleAction) => void;
+  onChange: (article: Article) => void;
+  onUnauthorized: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('geral');
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [removal, setRemoval] = useState<Drawing | null>(null);
   const { id, components, documents } = article;
-  const thumbnail = documents.find((doc) => doc.kind === 'thumbnail');
+  const { busy, feedback, upload, mutate } = useDrawingCommands(id, onChange, onUnauthorized);
   const general = documents.filter((doc) => doc.kind !== 'component');
   const drawings = documents.filter((doc) => doc.kind === 'component');
   const printDrawing = general.find((doc) => doc.media_type === 'application/pdf');
@@ -48,11 +55,20 @@ export function ArticleDetail({ article, canWrite, onAction }: {
 
   const openGeneral = (index: number) => setSelection({ documents: general, index });
   const openComponent = (index: number) => setSelection({ documents: drawings, index });
+  const commands = {
+    articleId: id, canWrite, busy,
+    onRename: (drawingId: string, name: string) =>
+      mutate(() => renameDrawing(id, drawingId, name), 'Não foi possível guardar o nome do desenho.'),
+    onMove: (drawingId: string) => {
+      void mutate(() => moveDrawingForward(id, drawingId), 'Não foi possível mover o desenho.');
+    },
+    onRemove: setRemoval,
+  };
 
   return <>
     <div className="crumbs"><a href="#biblioteca">Biblioteca</a> / {article.reference}</div>
     <div className="card pad head">
-      <div className="hthumb thumb"><Thumbnail articleId={id} drawing={thumbnail ?? general[0]} /></div>
+      <div className="hthumb thumb"><Thumbnail articleId={id} drawing={general[0]} /></div>
       <div className="info">
         <span className="mono article-reference">{article.reference}</span>
         <h1>{article.name}</h1>
@@ -66,9 +82,9 @@ export function ArticleDetail({ article, canWrite, onAction }: {
       </div>
       <div className="bar">
         {printDrawing && <a className="btn pri" href={drawingUrl(id, printDrawing)} target="_blank" rel="noopener">🖨 Imprimir desenho (PDF)</a>}
-        <button className="btn" disabled={!canWrite} onClick={() => onAction('edit')}>Editar</button>
-        <button className="btn" disabled={!canWrite} onClick={() => onAction('duplicate')}>Duplicar</button>
-        <button className="btn danger ghost" disabled={!canWrite} onClick={() => onAction('delete')}>Apagar</button>
+        <button className="btn" disabled={!canWrite || busy} onClick={() => onAction('edit')}>Editar</button>
+        <button className="btn" disabled={!canWrite || busy} onClick={() => onAction('duplicate')}>Duplicar</button>
+        <button className="btn danger ghost" disabled={!canWrite || busy} onClick={() => onAction('delete')}>Apagar</button>
       </div>
     </div>
     <div className="subtabs" role="tablist" aria-label="Detalhe do artigo" onKeyDown={(event) => {
@@ -86,7 +102,8 @@ export function ArticleDetail({ article, canWrite, onAction }: {
         {label}<span className="cnt">{counts[index]}</span>
       </button>)}</div>
     <section id="article-panel" className="article-panel" role="tabpanel" aria-labelledby={'tab-' + tab}>
-      {tab === 'geral' && <DrawingCards articleId={id} documents={general} onOpen={openGeneral} />}
+      {tab === 'geral' && <DrawingCards {...commands} group="general" documents={general} onOpen={openGeneral}
+        onUpload={(files) => upload('general', files)} />}
       {tab === 'comp' && <>
         <div className="bar">
           <span className="muted">{components.length} componentes · {numberFormat.format(total)} peças · retirados da lista de corte</span>
@@ -108,12 +125,21 @@ export function ArticleDetail({ article, canWrite, onAction }: {
             </table></div>
           : <div className="card empty"><h3>Sem componentes</h3><p>Os componentes aparecem aqui quando o artigo tiver lista de corte.</p></div>}
         <h3 className="component-drawings">Desenhos de componentes</h3>
-        <DrawingCards articleId={id} documents={drawings} onOpen={openComponent} component />
+        <DrawingCards {...commands} group="component" documents={drawings} onOpen={openComponent}
+          onUpload={(files) => upload('component', files)} />
       </>}
       {tab === 'codigos' && <CutList article={article} total={total} showRoute={() => setTab('processo')} />}
       {tab === 'processo' && <Process article={article} steps={steps} />}
       {tab === 'lojas' && <div className="card empty"><h3>Ainda não está em nenhuma loja</h3></div>}
     </section>
+    {feedback && <div className="toast drawing-toast" role="status">{feedback}</div>}
+    {removal && <ConfirmRemoval
+      description={<>Apagar o desenho <b>{removal.name}</b>?</>}
+      close={() => setRemoval(null)} onUnauthorized={onUnauthorized}
+      remove={async () => {
+        onChange(await removeDrawing(id, removal.id));
+        setRemoval(null);
+      }} />}
     {selection && <DrawingViewer articleId={id} reference={article.reference} selection={selection} close={() => setSelection(null)} />}
   </>;
 }

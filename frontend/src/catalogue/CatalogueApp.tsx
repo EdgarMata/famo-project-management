@@ -124,7 +124,7 @@ function Page({ articleId, canWrite, onUnauthorized }: {
   }
 
   return <>
-    <ArticleDetail article={article} canWrite={canWrite} onAction={setAction} />
+    <ArticleDetail article={article} canWrite={canWrite} onAction={setAction} onChange={setData} onUnauthorized={onUnauthorized} />
     {canWrite && (action === 'edit' || action === 'duplicate') &&
       <ArticleForm mode={action} article={article} save={save} close={close} onUnauthorized={onUnauthorized} />}
     {canWrite && action === 'delete' && <DeleteArticle article={article} close={close} onUnauthorized={onUnauthorized}

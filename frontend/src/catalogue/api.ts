@@ -10,7 +10,7 @@ export interface Drawing {
   component_id: string | null;
   kind: 'thumbnail' | 'general' | 'component';
   name: string;
-  media_type: 'image/png' | 'application/pdf';
+  media_type: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | 'application/pdf';
 }
 
 export interface ArticleCard {
@@ -86,11 +86,15 @@ async function readJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return response.json();
 }
 
-async function mutate(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: object): Promise<Response> {
+async function csrfHeaders() {
   const { csrf_token } = await readJson<{ csrf_token: string }>('/auth/csrf');
+  return { 'X-CSRF-Token': csrf_token };
+}
+
+async function mutate(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: object): Promise<Response> {
   return request(path, {
     method,
-    headers: { 'X-CSRF-Token': csrf_token, 'Content-Type': 'application/json' },
+    headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body),
   });
 }
@@ -119,6 +123,37 @@ export async function copyArticle(id: string, fields: ArticleFields): Promise<Ar
 
 export const removeArticle = (id: string) => mutate('/articles/' + encodeURIComponent(id), 'DELETE');
 
+export type DrawingGroup = 'general' | 'component';
+
+function drawingsPath(articleId: string) {
+  return '/articles/' + encodeURIComponent(articleId) + '/documents';
+}
+
 export function drawingUrl(articleId: string, drawing: Drawing) {
-  return [api, 'articles', encodeURIComponent(articleId), 'documents', encodeURIComponent(drawing.id)].join('/');
+  return api + drawingsPath(articleId) + '/' + encodeURIComponent(drawing.id);
+}
+
+export async function uploadDrawing(articleId: string, group: DrawingGroup, file: File): Promise<Article> {
+  const response = await request(drawingsPath(articleId) + '?kind=' + group, {
+    method: 'POST',
+    headers: {
+      ...await csrfHeaders(),
+      'Content-Type': file.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  return response.json();
+}
+
+export async function renameDrawing(articleId: string, id: string, name: string): Promise<Article> {
+  return (await mutate(drawingsPath(articleId) + '/' + encodeURIComponent(id), 'PATCH', { name })).json();
+}
+
+export async function moveDrawingForward(articleId: string, id: string): Promise<Article> {
+  return (await mutate(drawingsPath(articleId) + '/' + encodeURIComponent(id) + '/move-forward', 'POST')).json();
+}
+
+export async function removeDrawing(articleId: string, id: string): Promise<Article> {
+  return (await mutate(drawingsPath(articleId) + '/' + encodeURIComponent(id), 'DELETE')).json();
 }

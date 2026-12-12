@@ -5,7 +5,7 @@ import { type Drawing, drawingUrl } from './api';
 
 export function Thumbnail({ articleId, drawing }: { articleId: string; drawing?: Drawing | null }) {
   if (!drawing) return <span className="ph">sem desenho</span>;
-  if (drawing.media_type === 'image/png') {
+  if (drawing.media_type !== 'application/pdf') {
     return <img src={drawingUrl(articleId, drawing)} alt={drawing.name} loading="lazy" />;
   }
   return <PdfPages url={drawingUrl(articleId, drawing)} name={drawing.name} thumbnail />;
@@ -122,27 +122,4 @@ export function DrawingViewer({ articleId, reference, selection, close }: {
       </div>
     </div>
   </dialog>;
-}
-
-export function DrawingCards({ articleId, documents, onOpen, component = false }: {
-  articleId: string;
-  documents: Drawing[];
-  onOpen: (index: number) => void;
-  component?: boolean;
-}) {
-  return <>
-    <div className="notice">Carregamento de desenhos indisponível neste ambiente de ensaio.</div>
-    {documents.length
-      ? <div className="dgrid">{documents.map((drawing, index) =>
-          <div className="card dcard" key={drawing.id}>
-            <button type="button" className="thumb drawing-thumb" title="Abrir" aria-label={'Abrir ' + drawing.name}
-              onClick={() => onOpen(index)}><Thumbnail articleId={articleId} drawing={drawing} /></button>
-            <div className="row"><span className="tag">{drawing.media_type === 'application/pdf' ? 'PDF' : 'IMG'}</span>
-              <input value={drawing.name} aria-label="Nome do desenho" readOnly />
-            </div>
-          </div>)}</div>
-      : <div className="card empty"><h3>Sem {component ? 'desenhos de componentes' : 'desenho geral'}</h3>
-          <p>{component ? 'Junte um desenho por componente e dê-lhe o nome da peça.' : 'O primeiro desenho geral é usado como miniatura do artigo.'}</p>
-        </div>}
-  </>;
 }

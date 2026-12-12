@@ -872,3 +872,151 @@ def test_catalogue_article_writes_preserve_shared_drawings(
         assert (tmp_path / str(fixture_id("lateral"))).is_file()
         assert client.delete(source_path, headers=admin).status_code == 204
         assert list(tmp_path.iterdir()) == []
+
+
+def test_drawing_upload_association_order_permissions_and_shared_removal(
+    auth_engine: Engine, auth_settings: Settings, tmp_path, monkeypatch
+) -> None:
+    from urllib.parse import quote
+
+    from app.modules.catalog import drawings
+    from app.modules.catalog.fixture import fixture_id, seed_catalogue, synthetic_pdf, synthetic_thumbnail
+    from app.modules.catalog.models import Blob
+    from app.modules.catalog.storage import MAX_DRAWING_BYTES
+
+    settings = auth_settings.model_copy(update={"document_storage_path": str(tmp_path)})
+    seed_catalogue(settings)
+    source_id = fixture_id("article")
+    article_url = f"/api/v1/articles/{source_id}"
+    documents_url = f"{article_url}/documents"
+    fixture_pdf = f"{documents_url}/{fixture_id('general')}"
+    file_data = synthetic_pdf("Desenho de ensaio", 200, 320)
+    image = synthetic_thumbnail()
+    password = uuid4().hex
+
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        for role in ("reader", "superadmin"):
+            create_user(
+                db, username=role, display_name=role, password=password,
+                password_service=PasswordService(settings), is_superadmin=role == "superadmin",
+            )
+
+    with TestClient(create_app(settings)) as client:
+        origin = {"Origin": str(client.base_url)}
+
+        def csrf_headers() -> dict[str, str]:
+            return {**origin, CSRF_HEADER_NAME: _bootstrap_csrf(client)}
+
+        def sign_in(role: str) -> dict[str, str]:
+            login = client.post(
+                "/api/v1/auth/login",
+                json={"username": role, "password": password},
+                headers=csrf_headers(),
+            )
+            assert login.status_code == 200
+            return csrf_headers()
+
+        def upload(filename: str, data: bytes, kind: str = "general"):
+            return client.post(
+                documents_url, params={"kind": kind}, content=data,
+                headers={**admin, "X-File-Name": quote(filename)},
+            )
+
+        assert client.get(fixture_pdf).status_code == 401
+        reader = sign_in("reader")
+        assert client.get(fixture_pdf).content.startswith(b"%PDF-")
+        assert client.post(
+            documents_url, params={"kind": "general"}, content=file_data,
+            headers={**reader, "X-File-Name": "Ensaio.pdf"},
+        ).status_code == 403
+        assert client.patch(fixture_pdf, json={"name": "Teste"}, headers=reader).status_code == 403
+        assert client.post(f"{fixture_pdf}/move-forward", headers=reader).status_code == 403
+        assert client.delete(fixture_pdf, headers=reader).status_code == 403
+
+        admin = sign_in("superadmin")
+        assert client.post(
+            documents_url, params={"kind": "general"}, content=file_data,
+            headers={**origin, "X-File-Name": "example.pdf"},
+        ).status_code == 403
+        assert upload("disfarce.pdf", b"<svg></svg>").status_code == 415
+        assert upload("grande.pdf", b"x" * (MAX_DRAWING_BYTES + 1)).status_code == 413
+        original = client.get(article_url).json()["documents"]
+
+        def full_volume(*_args):
+            raise OSError("synthetic filesystem error")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(drawings, "write_asset", full_volume)
+            assert upload("sem-espaço.pdf", file_data).status_code == 507
+        assert client.get(article_url).json()["documents"] == original
+
+        response = upload("Vista de ensaio.pdf", file_data)
+        assert response.status_code == 201
+        file = response.json()["documents"][-1]
+        assert file["name"] == "Vista de ensaio"
+        assert file["media_type"] == "application/pdf"
+        pdf_url = f"{documents_url}/{file['id']}"
+        assert client.get(pdf_url).content == file_data
+        assert "Vista%20de%20ensaio.pdf" in client.get(pdf_url).headers["content-disposition"]
+
+        attached = upload("03.4 lat_01.png", image, "component")
+        assert attached.status_code == 201
+        drawing = attached.json()["documents"][-1]
+        assert drawing["component_id"] == str(fixture_id("LAT-01"))
+        image_url = f"{documents_url}/{drawing['id']}"
+        renamed = client.patch(image_url, json={"name": "BAS-01"}, headers=admin)
+        assert renamed.status_code == 200
+        assert renamed.json()["documents"][-1]["component_id"] == str(fixture_id("BAS-01"))
+        unmatched = upload("sem-associação.png", image, "component")
+        assert unmatched.status_code == 201
+        free_image = unmatched.json()["documents"][-1]
+        assert free_image["component_id"] is None
+        assert client.get(f"{documents_url}/{free_image['id']}").content == image
+
+        moved = client.post(f"{pdf_url}/move-forward", headers=admin)
+        assert moved.status_code == 200
+        persisted = client.get(article_url).json()["documents"]
+        generals = [item["id"] for item in persisted if item["kind"] != "component"]
+        assert generals == [
+            str(fixture_id("thumb")), str(fixture_id("general")), file["id"], str(fixture_id("assembly"))
+        ]
+        for _ in range(2):
+            assert client.post(f"{pdf_url}/move-forward", headers=admin).status_code == 200
+        assert client.get("/api/v1/articles").json()[0]["thumbnail"]["id"] == file["id"]
+
+        for filename, contents, media_type in (
+            ("ensaio.jpg", b"\xff\xd8synthetic", "image/jpeg"),
+            ("ensaio.gif", b"GIF89asynthetic", "image/gif"),
+            ("ensaio.webp", b"RIFF\x00\x00\x00\x00WEBPsynthetic", "image/webp"),
+        ):
+            typed = upload(filename, contents)
+            assert typed.status_code == 201
+            typed_doc = typed.json()["documents"][-1]
+            typed_url = f"{documents_url}/{typed_doc['id']}"
+            assert client.get(typed_url).headers["content-type"] == media_type
+            assert client.delete(typed_url, headers=admin).status_code == 200
+
+        clone = client.post(
+            f"{article_url}/duplicate", json={"reference": "FAM016C-B", "name": "Cópia sintética"}, headers=admin,
+        )
+        assert clone.status_code == 201
+        clone_url = f"/api/v1/articles/{clone.json()['id']}"
+        shared_pdf = f"{clone_url}/documents/{file['id']}"
+        assert client.get(shared_pdf).content == file_data
+        clone_image = f"{clone_url}/documents/{drawing['id']}"
+        assert client.patch(clone_image, json={"name": "LAT-01"}, headers=admin).status_code == 200
+        assert next(d for d in client.get(article_url).json()["documents"] if d["id"] == drawing["id"])["name"] == "BAS-01"
+        assert client.delete(shared_pdf, headers=admin).status_code == 200
+        assert client.get(shared_pdf).status_code == 404
+        assert client.get(pdf_url).content == file_data
+
+        assert client.delete(clone_url, headers=admin).status_code == 204
+        for url in (pdf_url, image_url, f"{documents_url}/{free_image['id']}"):
+            assert client.delete(url, headers=admin).status_code == 200
+            assert client.get(url).status_code == 404
+        assert client.get(article_url).json()["documents"] == original
+        assert client.get(fixture_pdf).content.startswith(b"%PDF-")
+        assert len(list(tmp_path.iterdir())) == len(original)
+
+    with auth_engine.connect() as conn:
+        assert set(conn.scalars(select(Blob.id))) == {fixture_id(key) for key in ("thumb", "general", "assembly", "lateral", "base")}

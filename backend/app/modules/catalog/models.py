@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, String,
-    UniqueConstraint, func,
+    UniqueConstraint, func, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -89,6 +89,8 @@ class Blob(Base):
     __tablename__ = "catalog_blob"
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
+    original_name: Mapped[str | None] = mapped_column(String(255))
+    size_bytes: Mapped[int | None]
 
 
 class Document(Base):
@@ -102,16 +104,20 @@ class Document(Base):
         ),
         UniqueConstraint("article_id", "position"),
         CheckConstraint(
-            "(kind IN ('thumbnail', 'general') AND component_id IS NULL) "
-            "OR (kind = 'component' AND component_id IS NOT NULL)",
+            "(kind IN ('thumbnail', 'general') AND component_id IS NULL AND NOT match_component_name) "
+            "OR (kind = 'component' AND (component_id IS NOT NULL OR match_component_name))",
             name="kind_matches_component",
         ),
-        CheckConstraint("media_type IN ('image/png', 'application/pdf')", name="media_type_known"),
+        CheckConstraint(
+            "media_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf')",
+            name="media_type_known",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(ForeignKey("catalog_blob.id"), index=True)
     article_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article.id", ondelete="CASCADE"))
     component_id: Mapped[UUID | None]
+    match_component_name: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     position: Mapped[int]
     kind: Mapped[str] = mapped_column(String(16))
     name: Mapped[str] = mapped_column(String(180))

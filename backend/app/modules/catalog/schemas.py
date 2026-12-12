@@ -58,6 +58,11 @@ class ArticleCard(ReadModel):
     search_terms: list[str]
 
 
+class DrawingName(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=180)
+
+
 class ArticleWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
