@@ -71,13 +71,21 @@ export function BackupDialog({ platform, close }: { platform: Platform; close: (
   }
 
   return <dialog id="sites-data" className="card lacoste-backup" ref={panel} aria-labelledby="sd-title"
-    onCancel={(event) => { event.preventDefault(); if (!busy) close(); }}>
+    onCancel={(event) => {
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      if (!busy) close();
+    }}>
     <div className="bar"><h2 id="sd-title">Cópia de dados</h2><span className="grow" />
       <button className="btn sm" id="sd-close" type="button" onClick={close} disabled={busy}>Fechar</button>
     </div>
     <p>Importe a exportação da aplicação original. Os identificadores de artigos, lojas, linhas, picagens, envios e ficheiros são preservados.</p>
     <input className="in" type="file" accept=".zip,application/zip" id="sd-file" aria-label="Ficheiro ZIP"
-      disabled={busy} onChange={(event) => void prepare(event.target.files?.[0])} />
+      disabled={busy} onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        void prepare(file);
+      }} />
     <p id="sd-status" role="status" aria-live="polite">{status}</p>
     <label id="sd-option" hidden={!existing}><input type="checkbox" id="sd-replace" checked={replace}
       disabled={busy} onChange={(event) => setReplace(event.target.checked)} />
