@@ -8,7 +8,10 @@ x-database: &database
 
 services:
   db:
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: famo-016a-postgres:${FAMO_TEST_RELEASE:?Indique o SHA da instalação}
+    build:
+      context: ./backend
+      target: test-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: famo_016a_owner
@@ -22,7 +25,6 @@ services:
       FAMO_APP_PASSWORD: ${FAMO_TEST_DB_RUNTIME_PASSWORD:?Defina a credencial da API}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backend/scripts/postgres-init-app-role.sh:/docker-entrypoint-initdb.d/01-init-app-role.sh:ro
     networks: [database]
     healthcheck:
       test: ["CMD-SHELL", "PGPASSWORD=\"$${FAMO_APP_PASSWORD}\" psql -h 127.0.0.1 -U \"$${FAMO_APP_USER}\" -d \"$${FAMO_APP_DB}\" -tAc 'SELECT 1' | grep -qx 1"]
@@ -47,6 +49,7 @@ services:
     command: ["alembic", "upgrade", "head"]
 
   backend:
+    pull_policy: never
     image: famo-016a-backend:${FAMO_TEST_RELEASE:?Indique o SHA da instalação}
     restart: unless-stopped
     depends_on:

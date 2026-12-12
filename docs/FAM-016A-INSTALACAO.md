@@ -4,7 +4,7 @@ Projeto Compose `famo-016a-test` em `/opt/famo-016a-test`. A instância Lacoste 
 
 ## Operação do ambiente
 
-- Colocar um arquivo do commit a instalar em `releases/<SHA>`. Definir `FAMO_TEST_RELEASE` com esse SHA para identificar as imagens.
+- Extrair um arquivo do commit a instalar em `releases/<SHA>` com as permissões do arquivo (`tar --same-permissions`). Definir `FAMO_TEST_RELEASE` com esse SHA para identificar as imagens.
 - Usar um ficheiro privado `/opt/famo-016a-test/private.env` com permissões 0600 para as três credenciais PostgreSQL independentes e `FAMO_TEST_TLS_DIR`. Criar nesse diretório TLS um certificado local com SAN `IP:127.0.0.1`, e guardar a chave com permissões 0600.
 - A partir do diretório do código, executar `docker compose --env-file /opt/famo-016a-test/private.env -f compose.test-vps.yaml up -d --build --wait`. Confirmar a migração de execução única e os três serviços saudáveis com `ps -a`.
 - Na primeira execução, com o mesmo prefixo Compose, usar `exec backend python -m app.cli seed-test-catalogue`. Criar a conta individual por `exec backend python -m app.cli create-user --superadmin`. O terminal solicita a palavra-passe sem eco. O perfil de consulta é o predefinido sem a opção de superadmin.

@@ -37,7 +37,7 @@ USER node
 RUN npm run build
 
 # Isolated HTTPS frontend for the VPS loopback trial.
-FROM nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883 AS test-runtime
-COPY --from=build /app/dist /usr/share/nginx/html
+FROM nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5 AS test-runtime
+COPY --chown=nginx:nginx --from=build /app/dist /usr/share/nginx/html
 COPY nginx.test.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8443
