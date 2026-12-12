@@ -97,7 +97,7 @@ def move_drawing_forward(db: Session, article_id: UUID, document_id: UUID) -> Ar
     if previous is not None:
         # Keep the article-wide unique positions valid throughout the swap.
         position = document.position
-        document.position = article.documents[-1].position + 1
+        document.position = max(item.position for item in article.documents) + 1
         db.flush()
         document_position = previous.position
         previous.position = position

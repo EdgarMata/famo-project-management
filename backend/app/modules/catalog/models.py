@@ -33,7 +33,8 @@ class Article(Base):
         order_by="Component.position", cascade="all, delete-orphan", passive_deletes=True,
     )
     documents: Mapped[list["Document"]] = relationship(
-        order_by="Document.position", foreign_keys="Document.article_id",
+        order_by=lambda: (Document.kind == "component", Document.position),
+        foreign_keys="Document.article_id",
         cascade="all, delete-orphan", passive_deletes=True,
     )
 

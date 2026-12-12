@@ -952,7 +952,7 @@ def test_drawing_upload_association_order_permissions_and_shared_removal(
 
         response = upload("Vista de ensaio.pdf", file_data)
         assert response.status_code == 201
-        file = response.json()["documents"][-1]
+        file = next(item for item in response.json()["documents"] if item["name"] == "Vista de ensaio")
         assert file["name"] == "Vista de ensaio"
         assert file["media_type"] == "application/pdf"
         pdf_url = f"{documents_url}/{file['id']}"
@@ -991,7 +991,8 @@ def test_drawing_upload_association_order_permissions_and_shared_removal(
         ):
             typed = upload(filename, contents)
             assert typed.status_code == 201
-            typed_doc = typed.json()["documents"][-1]
+            title = filename.rsplit(".", 1)[0]
+            typed_doc = next(item for item in typed.json()["documents"] if item["name"] == title)
             typed_url = f"{documents_url}/{typed_doc['id']}"
             assert client.get(typed_url).headers["content-type"] == media_type
             assert client.delete(typed_url, headers=admin).status_code == 200
