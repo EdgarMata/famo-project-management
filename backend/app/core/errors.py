@@ -51,6 +51,26 @@ class ErrorResponse(BaseModel):
     error: ErrorBody
 
 
+class AppError(Exception):
+    """Controlled domain/application error mapped to a safe structured HTTP response."""
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        code: str,
+        message: str,
+        details: list[dict[str, Any]] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.details = details
+        self.headers = headers or {}
+
+
 def resolve_correlation_id(header_value: str | None) -> str:
     """Validate incoming X-Correlation-ID or generate a safe UUID hex string."""
     if header_value and _CORRELATION_ID_PATTERN.match(header_value.strip()):
@@ -72,6 +92,7 @@ def _build_error_response(
     message: str,
     correlation_id: str,
     details: list[dict[str, Any]] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     payload = ErrorResponse(
         error=ErrorBody(
@@ -81,15 +102,33 @@ def _build_error_response(
             details=details,
         )
     )
+    headers = {"X-Correlation-ID": correlation_id}
+    if extra_headers:
+        headers.update(extra_headers)
     return JSONResponse(
         status_code=status_code,
         content=payload.model_dump(exclude_none=True),
-        headers={"X-Correlation-ID": correlation_id},
+        headers=headers,
     )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Register global exception handlers that never leak stack traces."""
+
+    @app.exception_handler(AppError)
+    async def _app_error_handler(
+        request: Request,
+        exc: AppError,
+    ) -> JSONResponse:
+        correlation_id = _get_request_correlation_id(request)
+        return _build_error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            correlation_id=correlation_id,
+            details=exc.details,
+            extra_headers=exc.headers,
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_exception_handler(

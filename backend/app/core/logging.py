@@ -19,6 +19,8 @@ _SENSITIVE_FIELD_MARKERS = (
     "apikey",
     "credential",
     "private_key",
+    "hash",
+    "digest",
 )
 
 _SAFE_EXTRA_FIELDS = (
@@ -28,6 +30,11 @@ _SAFE_EXTRA_FIELDS = (
     "status_code",
     "duration_ms",
     "error_code",
+    "event",
+    "user_id",
+    "session_id",
+    "client_ip",
+    "reason",
 )
 
 

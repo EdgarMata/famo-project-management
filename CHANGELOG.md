@@ -7,17 +7,20 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0
 
 ### Adicionado
 
+- **FAM-013A (2026-12-05 — fundação backend de autenticação; `FAM-013B` frontend pendente):**
+  - Implementado o módulo `backend/app/modules/identity/` com modelos `UserAccount` (`user_account`) e `AuthSession` (`auth_session`), migração Alembic **`20261205_0002`**, hashing `Argon2id` (`argon2-cffi==25.1.0`) com política de palavras-passe (12–128 caracteres, frases-passe, sem truncagem silenciosa, rehash transparente e mitigação de timing), sessões opacas persistentes (apenas digest SHA-256 em PostgreSQL), cookies `HttpOnly`/`SameSite`/`Secure` configuráveis (com falha rápida se `Secure=false` em staging/produção), proteção CSRF (validação `Origin`/`Referer` + double-submit `famo_csrf`/`X-CSRF-Token`), `LoginRateLimiter` em janela deslizante por `(ip, username)` e por `ip`, endpoints `/api/v1/auth/{csrf,login,me,logout}`, dependências reutilizáveis (`get_current_user`, `get_current_session`, `require_csrf`), CLI local seguro `python -m app.cli create-user` e 17 novos testes automatizados (unitários + integração real PostgreSQL com separação de privilégios `famo_migrator`/`famo_app`).
 - **FAM-012 (2026-12-05 — componente local concluída; execução remota pendente de `FAM-010B`):**
   - Criado o script central de CI local [`scripts/ci.sh`](scripts/ci.sh) com modos `./scripts/ci.sh` (completo), `--backend`, `--frontend` e `--help`, executando sequencialmente: validação do repositório/whitespace/regras `.gitignore`/padrões conhecidos de segredos, validação de [`compose.yaml`](compose.yaml) com credenciais sintéticas temporárias, Backend CI (`pip check` + `pytest` completo contra PostgreSQL 16 descartável em rede interna e volume descartável, com proteção JUnit contra skips inesperados nos testes de integração) e Frontend CI (`npm ls`, `typecheck`, `lint`, `Vitest` sequencial e build de produção em `tmpfs`), testando sempre o código atual do workspace com cache inteligente por hash de `Dockerfile`/lockfiles e limpeza segura por etiquetas `famo.ci.run_id`.
   - Criado e validado estruturalmente o workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`pull_request` e `push` em `main`, `permissions: contents: read`, timeout explícito, reutilização de `./scripts/ci.sh`), **ainda não executado remotamente por depender de `FAM-010B`**.
 
 ### Alterado
 
+- **FAM-013A (2026-12-05):** Integração fast-forward de `FAM-012` em `main` (`6f113ea`); atualização de `backend/pyproject.toml`, `backend/requirements.lock`, `backend/app/core/{config,errors,logging}.py`, `backend/app/main.py`, `backend/migrations/env.py`, `.env.example`, `compose.yaml`, `scripts/ci.sh` (separação de roles `famo_ci_migrator`/`famo_ci_app` nos testes de integração), `README.md`, `CHANGELOG.md` e `docs/ROADMAP.md`.
 - **FAM-012 (2026-12-05):** Atualizados [`AGENTS.md`](AGENTS.md), [`README.md`](README.md), [`CHANGELOG.md`](CHANGELOG.md) e [`docs/ROADMAP.md`](docs/ROADMAP.md) para integrar o processo centralizado `./scripts/ci.sh` no método de desenvolvimento e documentar a distinção entre CI local validado e GitHub Actions remoto pendente.
 
 ### Notas
 
-- Próximas tarefas planeadas no marco `M1`: `FAM-013` (autenticação), `FAM-014` (permissões e auditoria), `FAM-015` (interface base), `FAM-016` (estrutura fabril) e `FAM-017` (staging e backups), além de `FAM-010B` (repositório remoto privado e ativação remota de `FAM-012`) e aprovações `M0`. O marco `M1` permanece em curso.
+- `FAM-013` permanece em curso até à conclusão da interface frontend de login/sessão em **`FAM-013B`**. Próximas tarefas planeadas no marco `M1`: `FAM-013B` (frontend de autenticação), `FAM-014` (permissões e auditoria), `FAM-015` (interface base), `FAM-016` (estrutura fabril) e `FAM-017` (staging e backups), além de `FAM-010B` (repositório remoto privado e ativação remota de `FAM-012`) e aprovações `M0`. O marco `M1` permanece em curso.
 
 ## [0.0.1] — 2026-12-05 (Baseline Técnica da Fundação)
 
