@@ -131,7 +131,7 @@ export function DrawingCards({ articleId, documents, onOpen, component = false }
   component?: boolean;
 }) {
   return <>
-    <div className="notice">Só quem pode editar esta página consegue carregar desenhos.</div>
+    <div className="notice">Carregamento de desenhos indisponível neste ambiente de ensaio.</div>
     {documents.length
       ? <div className="dgrid">{documents.map((drawing, index) =>
           <div className="card dcard" key={drawing.id}>

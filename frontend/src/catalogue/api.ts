@@ -1,6 +1,7 @@
 const api = '/api/v1';
 
 export interface Identity {
+  can_write_articles: boolean;
   user: { username: string; display_name: string };
 }
 
@@ -46,15 +47,18 @@ export interface Component {
   steps: string[];
 }
 
-export interface Article {
-  id: string;
+export interface ArticleFields {
   reference: string;
   name: string;
   category: string;
   description: string;
   dimensions: string;
+}
+
+export interface Article extends ArticleFields {
+  id: string;
   furniture_quantity: number;
-  list_date: string;
+  list_date: string | null;
   revision: string;
   updated_on: string;
   assembly_steps: string[];
@@ -74,24 +78,32 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(api + path, { ...init, credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new ApiError(response.status);
-  return response.json();
+  return response.status === 204 ? undefined : response.json();
 }
 
-async function sessionChange<T>(action: 'login' | 'logout', body?: object): Promise<T> {
+async function mutate<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: object): Promise<T> {
   const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf');
-  return request<T>('/auth/' + action, {
-    method: 'POST',
+  return request<T>(path, {
+    method,
     headers: { 'X-CSRF-Token': csrf_token, 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body),
   });
 }
 
 export const whoAmI = (signal?: AbortSignal) => request<Identity>('/auth/me', { signal });
-export const login = (username: string, password: string) => sessionChange<Identity>('login', { username, password });
-export const logout = () => sessionChange('logout');
+export const login = (username: string, password: string) => mutate<Identity>('/auth/login', 'POST', { username, password });
+export const logout = () => mutate('/auth/logout', 'POST');
 export const listArticles = (signal: AbortSignal) => request<ArticleCard[]>('/articles', { signal });
 export const readArticle = (id: string, signal: AbortSignal) =>
   request<Article>('/articles/' + encodeURIComponent(id), { signal });
+
+export const listCategories = (signal: AbortSignal) => request<string[]>('/articles/categories', { signal });
+export const createArticle = (fields: ArticleFields) => mutate<Article>('/articles', 'POST', fields);
+export const updateArticle = (id: string, fields: ArticleFields) =>
+  mutate<Article>('/articles/' + encodeURIComponent(id), 'PUT', fields);
+export const copyArticle = (id: string, fields: ArticleFields) =>
+  mutate<Article>('/articles/' + encodeURIComponent(id) + '/duplicate', 'POST', fields);
+export const removeArticle = (id: string) => mutate<void>('/articles/' + encodeURIComponent(id), 'DELETE');
 
 export function drawingUrl(articleId: string, drawing: Drawing) {
   return [api, 'articles', encodeURIComponent(articleId), 'documents', encodeURIComponent(drawing.id)].join('/');

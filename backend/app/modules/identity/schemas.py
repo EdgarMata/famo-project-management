@@ -37,6 +37,7 @@ class SessionInfoResponse(BaseModel):
 class AuthMeResponse(BaseModel):
     """Authenticated user and session metadata returned by /auth/login and /auth/me."""
 
+    can_write_articles: bool
     user: AuthenticatedUserResponse
     session: SessionInfoResponse
 

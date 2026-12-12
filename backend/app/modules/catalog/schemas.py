@@ -3,7 +3,7 @@
 from datetime import date
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ReadModel(BaseModel):
@@ -58,6 +58,16 @@ class ArticleCard(ReadModel):
     search_terms: list[str]
 
 
+class ArticleWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reference: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=180)
+    category: str = Field(default="", max_length=100)
+    description: str = Field(default="", max_length=10000)
+    dimensions: str = Field(default="", max_length=120)
+
+
 class ArticleRead(ReadModel):
     id: UUID
     reference: str
@@ -66,7 +76,7 @@ class ArticleRead(ReadModel):
     description: str
     dimensions: str
     furniture_quantity: int
-    list_date: date
+    list_date: date | None
     revision: str
     updated_on: date
     assembly_steps: list[str]

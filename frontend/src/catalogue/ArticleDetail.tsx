@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
 
 import { type Article, type Component, drawingUrl } from './api';
+import type { ArticleAction } from './ArticleDialog';
 import { DrawingCards, DrawingViewer, type Selection, Thumbnail } from './Drawings';
 
 const sectors = [
@@ -29,7 +30,11 @@ type Tab = (typeof tabs)[number][0];
 
 const pending = 'Disponível na aplicação original. Migração pendente.';
 
-export function ArticleDetail({ article }: { article: Article }) {
+export function ArticleDetail({ article, canWrite, onAction }: {
+  article: Article;
+  canWrite: boolean;
+  onAction: (action: ArticleAction) => void;
+}) {
   const [tab, setTab] = useState<Tab>('geral');
   const [selection, setSelection] = useState<Selection | null>(null);
   const { id, components, documents } = article;
@@ -61,9 +66,9 @@ export function ArticleDetail({ article }: { article: Article }) {
       </div>
       <div className="bar">
         {printDrawing && <a className="btn pri" href={drawingUrl(id, printDrawing)} target="_blank" rel="noopener">🖨 Imprimir desenho (PDF)</a>}
-        <button className="btn" title={pending} disabled>Editar</button>
-        <button className="btn" title={pending} disabled>Duplicar</button>
-        <button className="btn danger ghost" title={pending} disabled>Apagar</button>
+        <button className="btn" disabled={!canWrite} onClick={() => onAction('edit')}>Editar</button>
+        <button className="btn" disabled={!canWrite} onClick={() => onAction('duplicate')}>Duplicar</button>
+        <button className="btn danger ghost" disabled={!canWrite} onClick={() => onAction('delete')}>Apagar</button>
       </div>
     </div>
     <div className="subtabs" role="tablist" aria-label="Detalhe do artigo" onKeyDown={(event) => {
@@ -141,10 +146,11 @@ function CutList({ article, total, showRoute }: { article: Article; total: numbe
         <div className="fl-bib">BIBLIOTECA LACOSTE - LISTA DE CORTE FAMO</div>
         <div className="fl-desc"><input aria-label="Descrição" value={article.name} readOnly /></div>
         <div className="fl-lab fl-last">Data</div>
-        <div className="fl-last"><input className="thin" aria-label="Data" value={dateFormat.format(new Date(article.list_date))} readOnly /></div>
+        <div className="fl-last"><input className="thin" aria-label="Data" value={article.list_date ? dateFormat.format(new Date(article.list_date)) : ''} readOnly /></div>
         <div className="fl-rev fl-last">Revisão <input className="thin" aria-label="Revisão" value={article.revision} readOnly /></div>
       </div>
       <h2 className="fl-corte">CORTE</h2>
+      {groups.size === 0 && <div className="empty"><h3>Sem lista de corte</h3></div>}
       {[...groups].map(([group, rows]) => <Fragment key={group}>
         <div className="grpt"><input value={group} aria-label="Material" readOnly /></div>
         <div className="tw"><table className="corte cut-table">

@@ -52,3 +52,30 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
   .drawing-dialog .modal header h2 { flex-basis: 100%; }
   .viewer { padding: 10px; }
 }
+
+.article-dialog {
+  inset: 40px 0 auto;
+  margin: 0 auto;
+  width: min(560px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 80px);
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 20px 60px rgb(0 0 0 / .3);
+}
+.article-dialog::backdrop { background: rgb(10 15 12 / .45); }
+.article-dialog-error { color: var(--bad); }
+.article-dialog-error, .article-confirmation { margin: 0; }
+
+@media (max-width: 720px) {
+  .article-dialog {
+    inset: 0;
+    height: 100%;
+    max-height: 100%;
+    width: 100%;
+    border-radius: 0;
+  }
+}

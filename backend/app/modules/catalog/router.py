@@ -1,4 +1,4 @@
-"""Authenticated article list, detail and document responses."""
+"""Catalogue endpoints protected by session, with superadmin-only writes."""
 
 from pathlib import Path
 from uuid import UUID
@@ -6,31 +6,29 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.modules.catalog.models import Article, Component, Document
-from app.modules.catalog.schemas import ArticleCard, ArticleRead, DocumentRead
-from app.modules.identity.dependencies import get_app_settings, get_current_user
+from app.modules.catalog import service
+from app.modules.catalog.models import Article, Blob, Document
+from app.modules.catalog.schemas import ArticleCard, ArticleRead, ArticleWrite, DocumentRead
+from app.modules.identity.dependencies import (
+    get_app_settings, get_current_user, require_csrf, require_superadmin,
+)
 
 router = APIRouter(
     prefix="/articles", tags=["catalogue"], dependencies=[Depends(get_current_user)]
 )
-
-
-def _article_query():
-    return select(Article).options(
-        selectinload(Article.components).selectinload(Component.material),
-        selectinload(Article.documents),
-    )
+editor_only = [Depends(require_superadmin), Depends(require_csrf)]
+private_headers = {"Cache-Control": "private, no-store"}
 
 
 @router.get("", response_model=list[ArticleCard])
 def list_articles(response: Response, db: Session = Depends(get_db_session)) -> list[ArticleCard]:
-    response.headers["Cache-Control"] = "private, no-store"
-    articles = db.scalars(_article_query().order_by(Article.reference))
+    response.headers.update(private_headers)
+    articles = db.scalars(service.article_query().order_by(Article.reference))
     result = []
     for article in articles:
         thumbnail = next((doc for doc in article.documents if doc.kind == "thumbnail"), None)
@@ -47,15 +45,54 @@ def list_articles(response: Response, db: Session = Depends(get_db_session)) -> 
     return result
 
 
+@router.get("/categories")
+def list_categories(response: Response, db: Session = Depends(get_db_session)) -> list[str]:
+    response.headers.update(private_headers)
+    return list(
+        db.scalars(select(Article.category).where(Article.category != "").distinct().order_by(Article.category))
+    )
+
+
 @router.get("/{article_id}", response_model=ArticleRead)
 def get_article(
     article_id: UUID, response: Response, db: Session = Depends(get_db_session)
 ) -> ArticleRead:
-    response.headers["Cache-Control"] = "private, no-store"
-    article = db.scalar(_article_query().where(Article.id == article_id))
-    if article is None:
-        raise AppError(status_code=404, code="article_not_found", message="Artigo não encontrado.")
-    return ArticleRead.model_validate(article)
+    response.headers.update(private_headers)
+    return ArticleRead.model_validate(service.find_article(db, article_id))
+
+
+@router.post("", status_code=201, response_model=ArticleRead, dependencies=editor_only)
+def create_article(
+    fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session)
+) -> ArticleRead:
+    response.headers.update(private_headers)
+    return service.create_article(db, fields)
+
+
+@router.put("/{article_id}", response_model=ArticleRead, dependencies=editor_only)
+def edit_article(
+    article_id: UUID, fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session)
+) -> ArticleRead:
+    response.headers.update(private_headers)
+    return service.edit_article(db, article_id, fields)
+
+
+@router.post("/{article_id}/duplicate", status_code=201, response_model=ArticleRead, dependencies=editor_only)
+def duplicate_article(
+    article_id: UUID, fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session)
+) -> ArticleRead:
+    response.headers.update(private_headers)
+    return service.duplicate_article(db, article_id, fields)
+
+
+@router.delete("/{article_id}", status_code=204, dependencies=editor_only)
+def delete_article(
+    article_id: UUID,
+    db: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+) -> Response:
+    service.delete_article(db, article_id, Path(settings.document_storage_path))
+    return Response(status_code=204, headers=private_headers)
 
 
 @router.get("/{article_id}/documents/{document_id}")
@@ -65,8 +102,12 @@ def get_document(
     db: Session = Depends(get_db_session),
     settings: Settings = Depends(get_app_settings),
 ) -> FileResponse:
+    # Hold a shared file-row lock until the response is sent so cleanup cannot unlink it mid-read.
     document = db.scalar(
-        select(Document).where(Document.id == document_id, Document.article_id == article_id)
+        select(Document)
+        .join(Blob)
+        .where(Document.article_id == article_id, Document.id == document_id)
+        .with_for_update(read=True, of=Blob)
     )
     path = Path(settings.document_storage_path) / str(document_id)
     if document is None or not path.is_file():
@@ -76,5 +117,5 @@ def get_document(
         media_type=document.media_type,
         filename=document.name,
         content_disposition_type="inline",
-        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+        headers={**private_headers, "X-Content-Type-Options": "nosniff"},
     )

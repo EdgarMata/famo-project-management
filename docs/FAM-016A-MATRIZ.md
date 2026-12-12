@@ -27,3 +27,5 @@ Referência visual e funcional: `web/original.html` e `web/login.html` da revis�
 | Exportação e dados | EXP e DAD, incluindo cópias portáveis, restauro funcional, limpeza e intercâmbio. |
 
 A validação visual pelo Product Owner deve usar as mesmas dimensões, tema e amostra que a comparação automatizada. Os botões de edição permanecem visíveis para comparação da disposição.
+
+A entrega seguinte e os casos de escrita estão em [FAM-016B-MATRIZ.md](FAM-016B-MATRIZ.md).

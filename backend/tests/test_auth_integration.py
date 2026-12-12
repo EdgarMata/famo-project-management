@@ -774,3 +774,101 @@ def test_catalogue_permissions_and_persistent_document(
         assert result.status_code == 200
         client.cookies.set(settings.session_cookie_name, cookie)
         assert client.get(document_url).status_code == 401
+
+
+def test_catalogue_article_writes_preserve_shared_drawings(
+    auth_engine: Engine, auth_settings: Settings, tmp_path
+) -> None:
+    from app.modules.catalog.fixture import fixture_id, seed_catalogue
+
+    settings = auth_settings.model_copy(update={"document_storage_path": str(tmp_path)})
+    seed_catalogue(settings)
+    source_id = fixture_id("article")
+    api = "/api/v1/articles"
+    source_path = f"{api}/{source_id}"
+    document_path = f"{source_path}/documents/{fixture_id('lateral')}"
+    fields = {
+        "reference": "FAM016B-A",
+        "name": "Artigo sintético",
+        "category": "Ensaios",
+        "dimensions": "100 × 200 × 300",
+        "description": "Notas da amostra",
+    }
+    password = uuid4().hex
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        for role in ("reader", "superadmin"):
+            create_user(
+                db, username=role, display_name=role, password=password,
+                password_service=PasswordService(settings), is_superadmin=role == "superadmin",
+            )
+
+    with TestClient(create_app(settings)) as client:
+        origin = {"Origin": str(client.base_url)}
+
+        def csrf_headers() -> dict[str, str]:
+            return {**origin, CSRF_HEADER_NAME: _bootstrap_csrf(client)}
+
+        def sign_in(role: str) -> dict[str, str]:
+            login = client.post(
+                "/api/v1/auth/login",
+                json={"username": role, "password": password},
+                headers=csrf_headers(),
+            )
+            assert login.status_code == 200
+            assert login.json()["can_write_articles"] == (role == "superadmin")
+            return csrf_headers()
+
+        assert client.post(api, json=fields).status_code == 401
+        reader = sign_in("reader")
+        assert client.get(source_path).status_code == 200
+        assert client.get(document_path).content.startswith(b"%PDF-")
+        assert client.post(api, json=fields, headers=reader).status_code == 403
+        assert client.put(source_path, json=fields, headers=reader).status_code == 403
+        assert client.post(f"{source_path}/duplicate", json=fields, headers=reader).status_code == 403
+        assert client.delete(source_path, headers=reader).status_code == 403
+
+        admin = sign_in("superadmin")
+        assert client.post(api, json=fields, headers=origin).status_code == 403
+        created = client.post(api, json=fields, headers=admin)
+        assert created.status_code == 201
+        created_path = f"{api}/{created.json()['id']}"
+        assert created.json()["components"] == []
+        assert created.json()["documents"] == []
+        assert created.json()["list_date"] is None
+        assert client.post(api, json=fields, headers=admin).status_code == 409
+        assert client.get(f"{api}/categories").json().count("Ensaios") == 1
+
+        edited_fields = {**fields, "name": "Artigo editado", "reference": "FAM016B-EDIT"}
+        assert client.put(created_path, json=edited_fields, headers=admin).status_code == 200
+        assert client.get(created_path).json()["name"] == edited_fields["name"]
+        assert client.get(created_path).json()["reference"] == edited_fields["reference"]
+        assert client.delete(created_path, headers=admin).status_code == 204
+
+        source = client.get(source_path).json()
+        copy_fields = {
+            **{name: source[name] for name in fields},
+            "reference": source["reference"] + "-B",
+            "name": "Cópia sintética",
+        }
+        copied = client.post(f"{source_path}/duplicate", json=copy_fields, headers=admin)
+        assert copied.status_code == 201
+        clone = copied.json()
+        assert clone["id"] != source["id"]
+        assert client.post(f"{source_path}/duplicate", json=copy_fields, headers=admin).status_code == 409
+        clone_path = f"{api}/{clone['id']}"
+        assert client.get(clone_path).json() == clone
+        for field in ("components", "documents", "furniture_quantity", "revision", "assembly_steps", "list_date"):
+            assert clone[field] == source[field]
+
+        copy_pdf = f"{clone_path}/documents/{fixture_id('lateral')}"
+        original_pdf = client.get(document_path).content
+        assert client.get(copy_pdf, headers={"Range": "bytes=0-4"}).content == b"%PDF-"
+        assert client.get(copy_pdf).content == original_pdf
+        assert client.delete(clone_path, headers=admin).status_code == 204
+        assert client.get(clone_path).status_code == 404
+        assert client.get(copy_pdf).status_code == 404
+        assert client.get(source_path).json() == source
+        assert client.get(document_path).content == original_pdf
+        assert (tmp_path / str(fixture_id("lateral"))).is_file()
+        assert client.delete(source_path, headers=admin).status_code == 204
+        assert list(tmp_path.iterdir()) == []

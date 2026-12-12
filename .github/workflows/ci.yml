@@ -15,6 +15,7 @@ on:
     branches:
       - main
       - feat/fam-016a-biblioteca-consulta
+      - feat/fam-016b-edicao-artigos
 
 permissions:
   contents: read

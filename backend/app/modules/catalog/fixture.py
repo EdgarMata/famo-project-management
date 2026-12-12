@@ -12,7 +12,7 @@ from sqlalchemy import text
 from app.core.config import Settings
 from app.db.engine import create_db_engine
 from app.db.session import create_session_factory, transactional_session
-from app.modules.catalog.models import Article, Component, Document, Material
+from app.modules.catalog.models import Article, Blob, Component, Document, Material
 
 
 def fixture_id(name: str) -> UUID:
@@ -141,7 +141,10 @@ def seed_catalogue(settings: Settings) -> None:
                 path = root / str(doc_id)
                 if not path.exists():
                     _write_asset(path, data)
-                if db.get(Document, doc_id) is None:
+                if db.get(Blob, doc_id) is None:
+                    db.add(Blob(id=doc_id))
+                    db.flush()
+                if db.get(Document, (article_id, doc_id)) is None:
                     db.add(Document(
                         id=doc_id, article_id=article_id, position=position, kind=kind, name=name,
                         media_type=media_type, component_id=fixture_id(component) if component else None,

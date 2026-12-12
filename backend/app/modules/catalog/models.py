@@ -1,9 +1,12 @@
 """Relational catalogue entities. Each cut-list row describes one component."""
 
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint
+from sqlalchemy import (
+    JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, String,
+    UniqueConstraint, func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -20,14 +23,18 @@ class Article(Base):
     description: Mapped[str]
     dimensions: Mapped[str] = mapped_column(String(120))
     furniture_quantity: Mapped[int]
-    list_date: Mapped[date]
+    list_date: Mapped[date | None]
     revision: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_on: Mapped[date]
     assembly_steps: Mapped[list[str]] = mapped_column(JSON)
 
-    components: Mapped[list["Component"]] = relationship(order_by="Component.position")
+    components: Mapped[list["Component"]] = relationship(
+        order_by="Component.position", cascade="all, delete-orphan", passive_deletes=True,
+    )
     documents: Mapped[list["Document"]] = relationship(
-        order_by="Document.position", foreign_keys="Document.article_id"
+        order_by="Document.position", foreign_keys="Document.article_id",
+        cascade="all, delete-orphan", passive_deletes=True,
     )
 
 
@@ -43,7 +50,7 @@ class Material(Base):
 class Component(Base):
     __tablename__ = "catalog_component"
     __table_args__ = (
-        UniqueConstraint("article_id", "id"),
+        PrimaryKeyConstraint("article_id", "id"),
         UniqueConstraint("article_id", "position"),
         CheckConstraint("quantity > 0", name="quantity_positive"),
         CheckConstraint(
@@ -52,7 +59,7 @@ class Component(Base):
         ),
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[UUID] = mapped_column(default=uuid4)
     article_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article.id", ondelete="CASCADE"))
     material_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_material.id"), index=True)
     position: Mapped[int]
@@ -78,9 +85,16 @@ class Component(Base):
     material: Mapped[Material] = relationship()
 
 
+class Blob(Base):
+    __tablename__ = "catalog_blob"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+
+
 class Document(Base):
     __tablename__ = "catalog_document"
     __table_args__ = (
+        PrimaryKeyConstraint("article_id", "id"),
         ForeignKeyConstraint(
             ["article_id", "component_id"],
             ["catalog_component.article_id", "catalog_component.id"],
@@ -95,7 +109,7 @@ class Document(Base):
         CheckConstraint("media_type IN ('image/png', 'application/pdf')", name="media_type_known"),
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[UUID] = mapped_column(ForeignKey("catalog_blob.id"), index=True)
     article_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article.id", ondelete="CASCADE"))
     component_id: Mapped[UUID | None]
     position: Mapped[int]

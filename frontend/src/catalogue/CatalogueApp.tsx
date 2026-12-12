@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ApiError, type Article, type ArticleCard, type Identity, listArticles, logout, readArticle, whoAmI } from './api';
+import {
+  ApiError, type Article, type ArticleCard, type ArticleFields, type Identity,
+  copyArticle, createArticle, listArticles, logout, readArticle, removeArticle, updateArticle, whoAmI,
+} from './api';
 import { ArticleDetail } from './ArticleDetail';
+import { type ArticleAction, ArticleForm, DeleteArticle } from './ArticleDialog';
 import { Thumbnail } from './Drawings';
 import { Login } from './Login';
 
@@ -27,7 +31,11 @@ function Navigation({ mobile }: { mobile?: boolean }) {
   </nav>;
 }
 
-function Library({ articles }: { articles: ArticleCard[] }) {
+function Library({ articles, canWrite, onCreate }: {
+  articles: ArticleCard[];
+  canWrite: boolean;
+  onCreate: () => void;
+}) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const categories = [...new Set(articles.map((article) => article.category).filter(Boolean))].sort();
@@ -47,8 +55,9 @@ function Library({ articles }: { articles: ArticleCard[] }) {
         <option value="">Todas as categorias</option>
         {categories.map((name) => <option key={name}>{name}</option>)}
       </select>}
-      {['Importar pasta de referências', 'Tipos de placa', 'Gama operatória automática', 'Importar Excel', '+ Novo artigo'].map((label, index) =>
-        <button className={'btn' + (index === 4 ? ' pri' : '')} key={label} disabled title="Migração pendente">{label}</button>)}
+      {['Importar pasta de referências', 'Tipos de placa', 'Gama operatória automática', 'Importar Excel'].map((label) =>
+        <button className="btn" key={label} disabled title="Migração pendente">{label}</button>)}
+      <button className="btn pri" disabled={!canWrite} onClick={onCreate}>+ Novo artigo</button>
     </div>
     {results.length
       ? <div className="grid">{results.map((article) =>
@@ -64,7 +73,12 @@ function Library({ articles }: { articles: ArticleCard[] }) {
   </>;
 }
 
-function Page({ articleId, onUnauthorized }: { articleId: string | null; onUnauthorized: () => void }) {
+function Page({ articleId, canWrite, onUnauthorized }: {
+  articleId: string | null;
+  canWrite: boolean;
+  onUnauthorized: () => void;
+}) {
+  const [action, setAction] = useState<ArticleAction | 'create' | null>(null);
   const [data, setData] = useState<ArticleCard[] | Article | null>(null);
   const [error, setError] = useState<number | null>(null);
 
@@ -84,7 +98,42 @@ function Page({ articleId, onUnauthorized }: { articleId: string | null; onUnaut
     <a className="btn" href="#biblioteca">Voltar à biblioteca</a>
   </div>;
   if (!data) return <div className="empty"><h3>A carregar dados…</h3></div>;
-  return Array.isArray(data) ? <Library articles={data} /> : <ArticleDetail article={data} />;
+  const close = () => setAction(null);
+  if (Array.isArray(data)) {
+    return <>
+      <Library articles={data} canWrite={canWrite} onCreate={() => setAction('create')} />
+      {canWrite && action === 'create' && <ArticleForm mode="create" close={close} onUnauthorized={onUnauthorized}
+        save={async (fields) => {
+          const saved = await createArticle(fields);
+          close();
+          window.location.hash = '#artigo-' + saved.id;
+        }} />}
+    </>;
+  }
+
+  const article = data;
+  async function save(fields: ArticleFields) {
+    if (action === 'duplicate') {
+      const copy = await copyArticle(article.id, fields);
+      close();
+      window.location.hash = '#artigo-' + copy.id;
+    } else {
+      setData(await updateArticle(article.id, fields));
+      close();
+    }
+  }
+
+  return <>
+    <ArticleDetail article={article} canWrite={canWrite} onAction={setAction} />
+    {canWrite && (action === 'edit' || action === 'duplicate') &&
+      <ArticleForm mode={action} article={article} save={save} close={close} onUnauthorized={onUnauthorized} />}
+    {canWrite && action === 'delete' && <DeleteArticle article={article} close={close} onUnauthorized={onUnauthorized}
+      remove={async () => {
+        await removeArticle(article.id);
+        close();
+        window.location.hash = '#biblioteca';
+      }} />}
+  </>;
 }
 
 function currentArticle() {
@@ -92,7 +141,7 @@ function currentArticle() {
   return window.location.hash.startsWith(prefix) ? window.location.hash.slice(prefix.length) : null;
 }
 
-function Catalogue({ onLogout }: { onLogout: () => void }) {
+function Catalogue({ canWrite, onLogout }: { canWrite: boolean; onLogout: () => void }) {
   const [articleId, setArticleId] = useState(currentArticle);
   const [logoutError, setLogoutError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -134,7 +183,7 @@ function Catalogue({ onLogout }: { onLogout: () => void }) {
     <Navigation mobile />
     <main id="main">
       {logoutError && <p role="alert">Não foi possível terminar sessão. Tente novamente.</p>}
-      <Page key={articleId ?? 'biblioteca'} articleId={articleId} onUnauthorized={onLogout} />
+      <Page key={articleId ?? 'biblioteca'} articleId={articleId} canWrite={canWrite} onUnauthorized={onLogout} />
     </main>
   </>;
 }
@@ -167,6 +216,6 @@ export function CatalogueApp() {
     <button className="btn" onClick={() => window.location.reload()}>Tentar novamente</button></main>;
   if (identity === undefined) return <main className="empty">A carregar dados…</main>;
   return identity
-    ? <Catalogue onLogout={signedOut} />
+    ? <Catalogue canWrite={identity.can_write_articles} onLogout={signedOut} />
     : <Login onLogin={signedIn} />;
 }
