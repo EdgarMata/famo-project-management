@@ -1,4 +1,5 @@
 /* Layout additions for the private session and read-only React implementation. */
+html:has(.famo-login) { font-size: 16px; }
 .famo-login {
   min-height: 100dvh;
   display: grid;
