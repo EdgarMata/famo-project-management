@@ -16,15 +16,18 @@ export interface WorkspaceViewer {
   print: (index: number, element: HTMLButtonElement) => void;
 }
 
+export type WorkspaceModule = 'lojas' | 'fabrico' | 'biblioteca' | 'producao';
+
 interface WorkflowOptions {
   platform: Platform;
   canWrite: boolean;
   myId: string;
+  showModule: (module: WorkspaceModule) => void;
   showContent: (html: string) => void;
   showViewer: (viewer: WorkspaceViewer) => void;
 }
 
-export function mountWorkflows({ platform, canWrite, myId, showContent, showViewer }: WorkflowOptions) {
+export function mountWorkflows({ platform, canWrite, myId, showModule, showContent, showViewer }: WorkflowOptions) {
   const scope = new AbortController();
   const timers = new Set<number>();
   const listen = (target: EventTarget, name: string, handler: EventListener) =>
@@ -443,6 +446,7 @@ function route(){
   else if (h.startsWith("loja-")){ S.view = "loja"; S.id = h.slice(5); }
   else if (["lojas","fabrico","biblioteca","producao"].includes(h)){ S.view = h; S.id = null; }
   else { S.view = "lojas"; S.id = null; }
+  showModule(S.view === "artigo" ? "biblioteca" : S.view === "loja" ? "lojas" : S.view);
   render(true);
 }
 function editingNow(){
@@ -453,7 +457,6 @@ function render(force){
   if (!force && (editingNow() || $("#modal-root").children.length)) { pendingRender = true; return; }
   pendingRender = false;
   const active = document.activeElement, aid = active && active.id, sel = active && active.selectionStart;
-  $$("#tabs a, #bnav a").forEach(a => a.classList.toggle("on", a.dataset.v === S.view || (S.view==="artigo" && a.dataset.v==="biblioteca") || (S.view==="loja" && a.dataset.v==="lojas")));
 
   if (!db){ showContent(`<div class="card empty"><h3>Sem acesso aos dados</h3><p>Verifique a sessão e a ligação ao servidor.</p></div>`); return; }
   if (!(S.loaded.a && S.loaded.l && S.loaded.p && S.loaded.e)){ showContent(`<div class="empty"><h3>A carregar dados…</h3></div>`); return; }
