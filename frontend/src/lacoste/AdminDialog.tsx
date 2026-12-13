@@ -22,8 +22,12 @@ export function AdminDialog({ close }: { close: () => void }) {
 
   useEffect(() => {
     const current = panel.current;
+    const opener = document.activeElement;
     current?.showModal();
-    return () => current?.close();
+    return () => {
+      current?.close();
+      if (opener instanceof HTMLElement) opener.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -75,10 +79,11 @@ export function AdminDialog({ close }: { close: () => void }) {
       event.preventDefault();
       close();
     }}>
-    <div className="bar">
-      <h2 id="admin-title">Administração</h2><span className="grow" />
-      <button className="btn sm" type="button" onClick={close}>Fechar</button>
-    </div>
+    <header>
+      <h2 id="admin-title">Administração</h2>
+      <button className="btn ghost" type="button" onClick={close}>Fechar</button>
+    </header>
+    <div className="admin-dialog-body">
     {error && <p role="alert">{error}</p>}
     <nav className="bar access-tabs" aria-label="Secções de administração">
       <button className="btn" type="button" aria-pressed={tab === 'users'} disabled={busy} onClick={() => selectTab('users')}>Utilizadores</button>
@@ -113,5 +118,6 @@ export function AdminDialog({ close }: { close: () => void }) {
     {tab === 'users' && (loading ? <p role="status">A carregar…</p>
       : <UsersPanel users={users} onSave={user => setUsers(current => current.map(row => row.id === user.id ? user : row))} />)}
     {tab === 'permissions' && <PermissionsPanel />}
+    </div>
   </dialog>;
 }
