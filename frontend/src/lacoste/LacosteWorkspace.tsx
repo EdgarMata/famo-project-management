@@ -1,3 +1,5 @@
+import { ThemeSelect } from '../components/ThemeSelect';
+import { BrandLogo } from '../components/BrandLogo';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -13,7 +15,7 @@ import { createPlatform, fileUrl, type Platform } from './platform';
 import { mountWorkflows, type WorkspaceModule, type WorkspaceViewer } from './workflows';
 
 const navigation = [
-  ['lojas', 'Lojas', 'Lojas', 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6'],
+  ['lojas', 'Projetos', 'Projetos', 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6'],
   ['fabrico', 'Fabrico', 'Fabrico', 'M3 21V10l5 3V10l5 3V6l8 4v11z M8 21v-3M13 21v-3M18 21v-3'],
   ['biblioteca', 'Biblioteca de artigos', 'Artigos', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
   ['producao', 'Produção', 'Produção', 'M8 6h13M8 12h13M8 18h13 M3 6h.01M3 12h.01M3 18h.01'],
@@ -100,7 +102,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   const platformRef = useRef<Platform | null>(null);
   const [backupPlatform, setBackupPlatform] = useState<Platform | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPlatform, setSettingsPlatform] = useState<Platform | null>(null);
 
   useEffect(() => {
     const platform = createPlatform(identity, onLogout);
@@ -138,7 +140,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           && current.can_write_articles === next.can_write_articles
           && current.access_pending === next.access_pending
           && current.profile_actions?.join() === next.profile_actions?.join() ? current : next);
-        if (!next.is_superadmin) { setAdminOpen(false); setSettingsOpen(false); setBackupPlatform(null); setMarkSelection(null); }
+        if (!next.is_superadmin) { setAdminOpen(false); setSettingsPlatform(null); setBackupPlatform(null); setMarkSelection(null); }
       } catch (error) {
         if (!controller.signal.aborted && error instanceof ApiError && error.status === 401) onLogout();
       } finally {
@@ -209,7 +211,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         </nav>
         <SidebarActions canWrite={canBackup} loggingOut={loggingOut}
           openAdmin={identity.is_superadmin ? () => setAdminOpen(true) : undefined}
-          openSettings={identity.is_superadmin ? () => setSettingsOpen(true) : undefined}
+          openSettings={identity.is_superadmin ? () => setSettingsPlatform(platformRef.current) : undefined}
           openData={openData} endSession={() => void endSession()} />
       </aside>
       <header className="top"><div className="top-in">
@@ -221,12 +223,11 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           }}>
           <SidebarIcon expanded={false} />
         </button>
-        <div className="brand"><span className="logo" aria-hidden="true">M6</span>
-          <div className="bt"><span className="sup">Média 6 · Projeto</span><h1>Lacoste</h1></div>
-          <span className="brandlogo"><img src="/lacoste-logo.png" alt="Lacoste" /></span>
-          <span className="sub">Gestão de Projectos</span>
+        <div className="brand"><BrandLogo darkSurface />
+          <div className="bt"><span className="sup">Gestão de</span><h1>Projeto</h1></div>
         </div>
-        <div id="sync" className="sync"><i aria-hidden="true" /><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span></div>
+        <ThemeSelect />
+        <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
       </div></header>
       <nav className="bnav" aria-label="Navegação principal">
         <ModuleLinks activeModule={activeModule} mobile />
@@ -254,7 +255,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         </nav>
         <SidebarActions canWrite={canBackup} loggingOut={loggingOut}
           openAdmin={identity.is_superadmin ? () => { closeMobileMenu(); setAdminOpen(true); } : undefined}
-          openSettings={identity.is_superadmin ? () => { closeMobileMenu(); setSettingsOpen(true); } : undefined}
+          openSettings={identity.is_superadmin ? () => { closeMobileMenu(); setSettingsPlatform(platformRef.current); } : undefined}
           openData={() => { closeMobileMenu(); openData(); }}
           endSession={() => { closeMobileMenu(); void endSession(); }} />
       </div>
@@ -262,8 +263,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     {legacyView && markSelection && <MarksDialog selection={markSelection}
       onSaved={() => { void platformRef.current?.poll(true); }} close={() => setMarkSelection(null)} />}
     {backupPlatform && <BackupDialog platform={backupPlatform} close={() => setBackupPlatform(null)} />}
-    {identity.is_superadmin && settingsOpen && <RoutingSettingsDialog
-      close={() => setSettingsOpen(false)} refresh={() => { void platformRef.current?.poll(true); }} />}
+    {identity.is_superadmin && settingsPlatform && <RoutingSettingsDialog platform={settingsPlatform}
+      close={() => setSettingsPlatform(null)} refresh={() => { void platformRef.current?.poll(true); }} />}
     {identity.is_superadmin && adminOpen && <AdminDialog close={() => setAdminOpen(false)} />}
     <div id="modal-root" />
     <div id="viewer-root" />

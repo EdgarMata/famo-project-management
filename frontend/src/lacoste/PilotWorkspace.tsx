@@ -7,7 +7,7 @@ import { Operation } from './MarkActions';
 import type { WorkspaceModule } from './workflows';
 
 const headings: Record<WorkspaceModule, string> = {
-  lojas: 'Lojas', fabrico: 'Fabrico', biblioteca: 'Biblioteca de artigos', producao: 'Produção',
+  lojas: 'Projetos', fabrico: 'Fabrico', biblioteca: 'Biblioteca de artigos', producao: 'Produção',
 };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir o pedido.';
 
@@ -47,6 +47,7 @@ export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; 
   const [revision, setRevision] = useState(0);
   const [poleFilter, setPoleFilter] = useState('');
   const [sectorFilter, setSectorFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,7 +78,11 @@ export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; 
     if (operation.pole) poles.set(operation.pole, operation.pole_label ?? operation.pole);
     else for (const pole of operation.eligible_poles) poles.set(pole.id, pole.name);
   }
-  const projects = (work?.projects ?? []).map(project => !operational ? project : ({
+  const visibleTypes = new Map((work?.projects ?? []).flatMap(project => project.project_type
+    ? [[project.project_type.id, project.project_type.name + (project.project_type.active ? '' : ' (arquivado)')] as const]
+    : []));
+  const projects = (work?.projects ?? []).filter(project => module !== 'lojas' || !typeFilter
+    || (typeFilter === '!sem-tipo' ? !project.project_type : project.project_type?.id === typeFilter)).map(project => !operational ? project : ({
     ...project,
     items: project.items.map(item => ({
       ...item, operations: item.operations.filter(operation => (!sectorFilter || operation.sector === sectorFilter)
@@ -87,6 +92,13 @@ export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; 
 
   return <div className="pilot-workspace">
     <h2>{headings[module]}</h2>
+    {module === 'lojas' && (work?.projects.length ?? 0) > 0 && <div className="bar">
+      <label>Tipo de projeto <select className="in" aria-label="Filtrar por tipo de projeto"
+        value={typeFilter} onChange={event => setTypeFilter(event.currentTarget.value)}>
+        <option value="">Todos os tipos</option><option value="!sem-tipo">Sem tipo</option>
+        {[...visibleTypes].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+    </div>}
     {operational && allOperations.length > 0 && <div className="bar">
       <label>Polo <select className="in" aria-label="Filtrar polo" value={poleFilter} onChange={event => setPoleFilter(event.currentTarget.value)}>
         <option value="">Todos os polos visíveis</option>
@@ -108,6 +120,8 @@ export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; 
     </div>}
     {projects.map(project => <section className="card" key={project.id}>
       <div className="bar"><h3>{project.name}</h3>
+        {module === 'lojas' && <span className="tag">{project.project_type
+          ? project.project_type.name + (project.project_type.active ? '' : ' (arquivado)') : 'Sem tipo'}</span>}
         {module === 'producao' && project.can_export && project.items.some(item => item.operations.some(
           operation => operation.can_export,
         )) && <a className="btn" href={cutListUrl(project.id, poleFilter)}>Exportar lista de corte (CSV)</a>}

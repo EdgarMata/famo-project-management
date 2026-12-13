@@ -1,3 +1,5 @@
+import { BrandLogo } from '../components/BrandLogo';
+import { ThemeSelect } from '../components/ThemeSelect';
 import { type ComponentType, useCallback, useEffect, useState } from 'react';
 import {
   ApiError, type Article, type ArticleCard, type ArticleFields, type Identity,
@@ -10,7 +12,7 @@ import { Login } from './Login';
 import { InvitationAcceptance } from './InvitationAcceptance';
 
 const routes = [
-  { id: 'lojas', label: 'Lojas', mobile: 'Lojas', path: 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6' },
+  { id: 'lojas', label: 'Projetos', mobile: 'Projetos', path: 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6' },
   { id: 'fabrico', label: 'Fabrico', mobile: 'Fabrico', path: 'M3 21V10l5 3V10l5 3V6l8 4v11z M8 21v-3M13 21v-3M18 21v-3' },
   { id: 'biblioteca', label: 'Biblioteca de artigos', mobile: 'Artigos', path: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
   { id: 'producao', label: 'Produção', mobile: 'Produção', path: 'M8 6h13M8 12h13M8 18h13 M3 6h.01M3 12h.01M3 18h.01' },
@@ -65,7 +67,7 @@ function Library({ articles, canWrite, onCreate }: {
           <a className="card art" key={article.id} href={'#artigo-' + article.id}>
             <div className="thumb"><Thumbnail articleId={article.id} drawing={article.thumbnail} /></div>
             <div className="meta"><span className="ref">{article.reference}</span><span className="nm">{article.name}</span>
-              <span className="ft"><span>{article.component_count} componentes</span><span>0 lojas</span>
+              <span className="ft"><span>{article.component_count} componentes</span><span>0 projetos</span>
                 {article.category && <span>{article.category}</span>}</span>
             </div>
           </a>)}</div>
@@ -171,15 +173,14 @@ function Catalogue({ canWrite, onLogout }: { canWrite: boolean; onLogout: () => 
 
   return <>
     <header className="top"><div className="top-in">
-      <div className="brand"><span className="logo" aria-hidden="true">M6</span>
-        <div className="bt"><span className="sup">Média 6 · Projeto</span><h1>Lacoste</h1></div>
-        <span className="brandlogo"><img src="/lacoste-logo.png" alt="Lacoste" /></span>
-        <span className="sub">Gestão de Projectos</span>
+      <div className="brand"><BrandLogo darkSurface />
+        <div className="bt"><span className="sup">Gestão de</span><h1>Projeto</h1></div>
       </div>
       <Navigation />
       <button type="button" className="btn sm data-menu" title="Migração pendente" disabled>Dados</button>
       <button type="button" className="btn sm" disabled={busy} onClick={() => void endSession()}>Terminar sessão</button>
-      <div className="sync ok"><i aria-hidden="true" /><span>Sessão ativa</span></div>
+      <ThemeSelect />
+      <div className="sync ok" role="status"><span>Sessão ativa</span><i aria-hidden="true" /></div>
     </div></header>
     <Navigation mobile />
     <main id="main">

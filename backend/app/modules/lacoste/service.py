@@ -14,6 +14,7 @@ from app.modules.catalog.storage import collect_unused_files
 from app.modules.lacoste.catalogue import exchange_article, find_article, write_article
 from app.modules.lacoste.contract import COLLECTIONS, ImportInput, RecordInput, check_id
 from app.modules.lacoste.models import OperationalRecord
+from app.modules.lacoste.project_types import restore_types, validate_project_type
 
 
 def lock_workspace(db: Session) -> None:
@@ -58,7 +59,7 @@ def _records(data: dict, key: str) -> list:
     return rows
 
 
-def _write(db: Session, record: RecordInput, *, replace: bool) -> bool:
+def _write(db: Session, record: RecordInput, *, replace: bool, require_project_type: bool, restoring: bool) -> bool:
     _validate_tree(record.data)
     collection, key, data = record.collection, record.id, record.data
     if collection == "artigos":
@@ -71,9 +72,11 @@ def _write(db: Session, record: RecordInput, *, replace: bool) -> bool:
         for field in ("lojaId", "artigoId", "itemUid"):
             check_id(data.get(field))
     stored = db.get(OperationalRecord, (collection, key))
+    if stored is not None and not replace:
+        return False
+    if collection == "lojas":
+        validate_project_type(db, data, stored, require_type=require_project_type, restoring=restoring)
     if stored is not None:
-        if not replace:
-            return False
         stored.data = data
     else:
         db.add(OperationalRecord(collection=collection, id=key, data=data))
@@ -81,15 +84,19 @@ def _write(db: Session, record: RecordInput, *, replace: bool) -> bool:
     return True
 
 
-def import_records(db: Session, request: ImportInput, root: Path) -> dict:
+def import_records(db: Session, request: ImportInput, root: Path, *,
+                   require_project_type: bool = False, restoring: bool = True) -> dict:
     lock_workspace(db)
     keys = {(record.collection, record.id) for record in request.records}
     if len(keys) != len(request.records):
         raise AppError(status_code=422, code="duplicate_record", message="A cópia tem registos repetidos.")
     written = 0
     try:
+        if request.project_type_settings is not None:
+            restore_types(db, request.project_type_settings, request.replace)
         for record in request.records:
-            written += _write(db, record, replace=request.replace)
+            written += _write(db, record, replace=request.replace, require_project_type=require_project_type,
+                              restoring=restoring)
         db.commit()
     except IntegrityError as error:
         db.rollback()

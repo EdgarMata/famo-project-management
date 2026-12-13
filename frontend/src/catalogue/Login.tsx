@@ -1,3 +1,5 @@
+import { ThemeSelect } from '../components/ThemeSelect';
+import { BrandLogo } from '../components/BrandLogo';
 import { type FormEvent, useState } from 'react';
 
 import { ApiError, type Identity, login } from './api';
@@ -31,7 +33,9 @@ export function Login({ onLogin, defaultUsername }: {
   }
 
   return <div className="famo-login">
+    <div className="login-theme"><ThemeSelect /></div>
     <main>
+      <BrandLogo />
       <h1>Gestão de Projetos da FAMO</h1>
       {defaultUsername && <p role="status">Conta criada. Inicie sessão para continuar.</p>}
       <p role="alert">{message}</p>

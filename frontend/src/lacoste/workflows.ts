@@ -123,7 +123,7 @@ function itemStatus(lojaId, it){
   }
   return {per, tot, done, pct: tot ? done/tot : 0, fase: !tot ? "sem" : (fase || "concluido")};
 }
-// data em que o artigo ficou concluído na loja: a última picagem que fechou todos os setores
+// data em que o artigo ficou concluído no projeto: a última picagem que fechou todos os setores
 function concluidoEm(lojaId, it){
   const st = itemStatus(lojaId, it); if (!st || st.fase !== "concluido") return null;
   let max = "";
@@ -221,7 +221,7 @@ const S = {
   artigos: {}, lojas: {}, picks: {}, envios: {}, loaded: {a:false, l:false, p:false, e:false},
   fabMode: "loja", fabLoja: null, fabSetor: "corte", fabPole: "", fabDone: false,
   view: "lojas", id: null, artTab: "geral", ro: !canWrite,
-  q: "", qLoja: "", fEstado: "", fCat: "",
+  q: "", qLoja: "", fEstado: "", fProjectType: "", fCat: "",
   prodSel: new Set(), prodExcl: new Set(), prodMode: "consolidado", prodPole: "", prodSector: "",
 };
 const dirty = new Set();          // paths being edited locally
@@ -266,12 +266,12 @@ function saveArtigo(article, confirmed = false) {
   S.artigos[id] = article;
   return saveDoc(path, data);
 }
-function saveLoja(shop, confirmed = false) {
+function saveLoja(shop, confirmed = false, requireProjectType = false) {
   (shop.itens || []).forEach(item => { if (!item.uid) item.uid = rid(); });
   shop.atualizadoEm = new Date().toISOString();
   const { id, ...data } = shop;
   const path = "lojas/" + id;
-  if (confirmed) return db.doc(path).set(data);
+  if (confirmed) return db.doc(path).set(data, requireProjectType);
   S.lojas[id] = shop;
   return saveDoc(path, data);
 }
@@ -284,7 +284,7 @@ function toast(msg){
   t.textContent = msg; clearTimeout(toastT); toastT = later(()=>t.remove(), 3500);
 }
 const MOBILE = () => window.matchMedia("(max-width:720px)").matches;
-const RO_OK = new Set(["arttab","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
+const RO_OK = new Set(["arttab","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","f-project-type","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
 async function authorizeCutExport() {
   try { await platform.api("/cut-export"); return true; }
   catch { toast("Sem permissão para exportar a lista de corte."); return false; }
@@ -307,7 +307,7 @@ function aplicarRO(){
 
 try{ listen(window.matchMedia("(max-width:720px)"), "change", () => render(true)); }catch(e){}
 // tabelas "rt": em ecrã pequeno passam a cartões; cada célula leva o título da coluna
-const WIDE_COLS = new Set(["loja","artigo","peça","observações","tipo de placa","componentes"]);
+const WIDE_COLS = new Set(["projeto","artigo","peça","observações","tipo de placa","componentes"]);
 function labelTables(root){
   (root || document).querySelectorAll("table.rt").forEach(t => {
     const hr = t.tHead && t.tHead.rows[t.tHead.rows.length-1]; if (!hr) return;
@@ -465,34 +465,49 @@ function render(force){
 }
 listen(document, "focusout", () => later(() => { if (!editingNow()) dirty.clear(); if (pendingRender && !editingNow() && !$("#modal-root").children.length) render(); }, 0));
 
-/* ---------- view: Lojas ---------- */
+/* ---------- view: Projetos ---------- */
 function lojaEnviada(l){
   const its = (l.itens||[]).filter(it => S.artigos[it.artigoId]);
   if (!its.length) return false;
   return its.every(it => { const st = itemStatus(l.id, it); return (st && st.fase === "concluido") || (num(it.qtd) > 0 && enviado(l.id, it.uid) >= num(it.qtd)); });
 }
-const estadoLojaHtml = l => lojaEnviada(l) ? `<span class="pill p-env" title="Todos os artigos concluídos">✓ Enviado</span>` : `<span class="pill ${estadoClass(l.estado)}">${esc(l.estado||"Em preparação")}</span>`;
-// separadores da lista de lojas: em curso / enviadas (todos os artigos concluídos)
+const projectStateLabel = value => value === "Expedida" ? "Expedido" : value;
+const estadoLojaHtml = l => lojaEnviada(l) ? `<span class="pill p-env" title="Todos os artigos concluídos">✓ Enviado</span>` : `<span class="pill ${estadoClass(l.estado)}">${esc(projectStateLabel(l.estado||"Em preparação"))}</span>`;
+// separadores da lista de projetos: em curso / enviadas (todos os artigos concluídos)
 function lojasTabHtml(all){
   const nEnv = all.filter(lojaEnviada).length, nCur = all.length - nEnv, tab = S.lojasTab === "enviadas" ? "enviadas" : "curso";
-  return `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojastab" data-t="curso" role="tab">Em curso<span class="cnt">${nCur}</span></button><button class="${tab==="enviadas"?"on":""}" data-act="lojastab" data-t="enviadas" role="tab">Enviadas<span class="cnt">${nEnv}</span></button></div>`;
+  return `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojastab" data-t="curso" role="tab">Em curso<span class="cnt">${nCur}</span></button><button class="${tab==="enviadas"?"on":""}" data-act="lojastab" data-t="enviadas" role="tab">Enviados<span class="cnt">${nEnv}</span></button></div>`;
 }
 const lojasDoTab = ls => ls.filter(l => (S.lojasTab === "enviadas") === lojaEnviada(l));
+const projectTypeName = project => {
+  const type = platform.projectTypes().find(row => row.id === project.projectTypeId);
+  return type ? type.name + (type.active ? "" : " (arquivado)") : "Sem tipo";
+};
+function projectTypeFilter() {
+  const options = [["", "Todos os tipos"], ["!sem-tipo", "Sem tipo"],
+    ...platform.projectTypes().map(type => [type.id, type.name + (type.active ? "" : " (arquivado)")])];
+  return `<select class="in" data-act="f-project-type" aria-label="Filtrar por tipo de projeto">${options.map(([id, name]) =>
+    `<option value="${esc(id)}" ${id === S.fProjectType ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
+}
+const matchesProjectType = project => !S.fProjectType
+  || (S.fProjectType === "!sem-tipo" ? !project.projectTypeId : project.projectTypeId === S.fProjectType);
 function vLojasM(){
   const all = sortedLojas();
   const q = S.qLoja.toLowerCase();
-  const list = lojasDoTab(all).filter(l => (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
+  const list = lojasDoTab(all).filter(l => matchesProjectType(l) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
   return `
-  <div class="mhead"><h2>Lojas</h2><button class="btn pri" data-act="nova-loja">+ Nova</button></div>
-  <input class="in search mfull" id="q-loja" type="search" placeholder="Procurar loja…" value="${esc(S.qLoja)}" data-act="qloja">
+  <div class="mhead"><h2>Projetos</h2><button class="btn pri" data-act="nova-loja">+ Novo projeto</button></div>
+  <input class="in search mfull" id="q-loja" type="search" placeholder="Procurar projeto…" value="${esc(S.qLoja)}" data-act="qloja">
+  ${projectTypeFilter()}
   ${lojasTabHtml(all)}
   ${list.length ? `<div class="mlist">${list.map(l => { const d = dueInfo(l), pg = lojaProg(l), n = (l.itens||[]).length; return `
     <a class="mcard ${lojaEnviada(l) ? "mc-env" : ""}" href="#loja-${esc(l.id)}">
       <div class="mrow"><b class="mt">${esc(l.nome)}</b>${estadoLojaHtml(l)}</div>
+      <span class="msub">${esc(projectTypeName(l))}</span>
       <div class="mrow msub" style="margin-top:6px"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${n} artigo${n===1?"":"s"}</span></div>
       ${pg.t ? `<div class="mprog"><span class="prog"><i style="width:${Math.round(pg.pct*100)}%"></i></span><b>${Math.round(pg.pct*100)}%</b></div>` : ""}
     </a>`; }).join("")}</div>`
-  : `<div class="mempty">${!all.length ? "Ainda não há lojas." : S.lojasTab === "enviadas" ? "Ainda não há lojas enviadas." : "Nenhuma loja em curso."}</div>`}`;
+  : `<div class="mempty">${!all.length ? "Ainda não há projetos." : S.lojasTab === "enviadas" ? "Ainda não há projetos enviados." : "Nenhum projeto com estes filtros."}</div>`}`;
 }
 function syncEstadosLojas(){
   const pend = Object.values(S.lojas).filter(l => ESTADOS_ANTES.includes(l.estado || "") && lojaCortada(l));
@@ -503,7 +518,7 @@ function vLojas(){
   if (MOBILE()) return vLojasM();
   const all = sortedLojas();
   const q = S.qLoja.toLowerCase();
-  const list = lojasDoTab(all).filter(l => (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
+  const list = lojasDoTab(all).filter(l => matchesProjectType(l) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
   // as lojas enviadas (todos os artigos concluídos) já não contam como ativas nem em produção
   const ativos = all.filter(l => l.estado !== "Expedida" && !lojaEnviada(l));
   const late = ativos.filter(l => { const n = daysTo(l.dataEntrega); return n !== null && n < 0; }).length;
@@ -511,25 +526,27 @@ function vLojas(){
   const prod = ativos.filter(l => l.estado === "Em produção").length;
   return `
   <div class="tiles">
-    <div class="card tile"><div class="k">Lojas ativas</div><div class="v">${ativos.length}</div></div>
+    <div class="card tile"><div class="k">Projetos ativos</div><div class="v">${ativos.length}</div></div>
     <div class="card tile t-info"><div class="k">Em produção</div><div class="v">${prod}</div></div>
     <div class="card tile t-warn"><div class="k">Entrega ≤ 7 dias</div><div class="v" style="color:var(--warn)">${week}</div></div>
-    <div class="card tile ${late?"t-bad":"t-mut"}"><div class="k">Atrasadas</div><div class="v" style="color:${late?'var(--bad)':'inherit'}">${late}</div></div>
+    <div class="card tile ${late?"t-bad":"t-mut"}"><div class="k">Atrasados</div><div class="v" style="color:${late?'var(--bad)':'inherit'}">${late}</div></div>
   </div>
   <div class="bar">
-    <h2>Lojas / encomendas</h2>
+    <h2>Projetos / encomendas</h2>
     <span class="grow"></span>
-    <input class="in search" id="q-loja" placeholder="Procurar loja, nº, cidade…" value="${esc(S.qLoja)}" data-act="qloja">
-    <select class="in" id="f-estado" data-act="festado"><option value="">Todos os estados</option>${ESTADOS.map(e=>`<option ${S.fEstado===e.k?"selected":""}>${e.k}</option>`).join("")}</select>
-    <button class="btn pri" data-act="nova-loja">+ Nova loja</button>
+    <input class="in search" id="q-loja" placeholder="Procurar projeto, nº, cidade…" value="${esc(S.qLoja)}" data-act="qloja">
+    <select class="in" id="f-estado" data-act="festado"><option value="">Todos os estados</option>${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${S.fEstado===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select>
+    ${projectTypeFilter()}
+    <button class="btn pri" data-act="nova-loja">+ Novo projeto</button>
   </div>
   ${lojasTabHtml(all)}
   ${list.length ? `<div class="card tw"><table class="rt">
-    <thead><tr><th class="stripe"></th><th>Loja</th><th>Nº encomenda</th><th>Local</th><th>Entrega</th><th>Estado</th><th>Fabrico</th><th class="num">Artigos</th><th class="num">Peças</th><th></th></tr></thead>
+    <thead><tr><th class="stripe"></th><th>Projeto</th><th>Tipo de projeto</th><th>Nº encomenda</th><th>Local</th><th>Entrega</th><th>Estado</th><th>Fabrico</th><th class="num">Artigos</th><th class="num">Peças</th><th></th></tr></thead>
     <tbody>${list.map(l => { const d = dueInfo(l); const pg = lojaProg(l); return `
       <tr class="click ${lojaEnviada(l) ? "row-env" : ""}" data-go="#loja-${esc(l.id)}">
         <td class="stripe ${lojaEnviada(l) ? "env" : d.cls}"></td>
         <td><span class="storecell"><span class="av" aria-hidden="true">${esc(String(l.nome||"?").trim().slice(0,2).toUpperCase())}</span><b>${esc(l.nome)}</b></span></td>
+        <td>${esc(projectTypeName(l))}</td>
         <td class="mono">${esc(l.codigo||"—")}</td>
         <td>${esc([l.cidade,l.pais].filter(Boolean).join(", ")||"—")}</td>
         <td>${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></td>
@@ -539,13 +556,13 @@ function vLojas(){
         <td class="num">${fmt(artCount(l))}</td>
         <td><button class="btn sm" data-act="prod-loja" data-id="${esc(l.id)}" title="Lista de produção">Lista ▸</button></td>
       </tr>`; }).join("")}</tbody></table></div>`
-  : `<div class="card empty"><h3>${!all.length ? "Ainda não há lojas" : S.lojasTab === "enviadas" && !all.some(lojaEnviada) ? "Ainda não há lojas enviadas" : "Nenhuma loja com estes filtros"}</h3><p>${all.length ? "Ajuste a pesquisa ou o estado." : "Crie a primeira loja e depois adicione-lhe artigos da biblioteca."}</p>${all.length?"":`<button class="btn pri" data-act="nova-loja">+ Nova loja</button>`}</div>`}`;
+  : `<div class="card empty"><h3>${!all.length ? "Ainda não há projetos" : S.lojasTab === "enviadas" && !all.some(lojaEnviada) ? "Ainda não há projetos enviados" : "Nenhum projeto com estes filtros"}</h3><p>${all.length ? "Ajuste a pesquisa, o estado ou o tipo." : "Crie o primeiro projeto e depois adicione-lhe artigos da biblioteca."}</p>${all.length?"":`<button class="btn pri" data-act="nova-loja">+ Novo projeto</button>`}</div>`}`;
 }
 
-/* ---------- view: Loja ---------- */
+/* ---------- view: Projeto ---------- */
 function vLoja(){
   const l = S.lojas[S.id];
-  if (!l) return `<div class="card empty"><h3>Loja não encontrada</h3><a class="btn" href="#lojas">Voltar às lojas</a></div>`;
+  if (!l) return `<div class="card empty"><h3>Projeto não encontrado</h3><a class="btn" href="#lojas">Voltar aos projetos</a></div>`;
   const d = dueInfo(l);
   const itens = l.itens || [];
   // separadores: em curso / concluídos (fase "concluido"); mantém o índice original de cada item
@@ -555,10 +572,10 @@ function vLoja(){
   const vis = todos.filter(x => tab === "concluido" ? x.done : !x.done);
   if (MOBILE()) return vLojaM(l, d, itens, vis, tab, nCurso, nConc);
   return `
-  <div class="crumbs"><a href="#lojas">Lojas</a> / ${esc(l.nome)}</div>
+  <div class="crumbs"><a href="#lojas">Projetos</a> / ${esc(l.nome)}</div>
   <div class="card pad head">
     <div class="info">
-      <div class="bar"><h1>${esc(l.nome)}</h1><span class="pill ${estadoClass(l.estado)}">${esc(l.estado||"Em preparação")}</span></div>
+      <div class="bar"><h1>${esc(l.nome)}</h1><span class="pill ${estadoClass(l.estado)}">${esc(projectStateLabel(l.estado||"Em preparação"))}</span></div>
       <div class="kv">
         <span><b>Nº encomenda</b><span class="mono">${esc(l.codigo||"—")}</span></span>
         <span><b>Local</b>${esc([l.cidade,l.pais].filter(Boolean).join(", ")||"—")}</span>
@@ -568,19 +585,19 @@ function vLoja(){
       ${l.notas ? `<p class="muted" style="margin:4px 0 0;white-space:pre-wrap">${esc(l.notas)}</p>` : ""}
     </div>
     <div class="bar">
-      <select class="in" id="estado-loja" data-act="estado-loja" aria-label="Estado">${ESTADOS.map(e=>`<option ${l.estado===e.k?"selected":""}>${e.k}</option>`).join("")}</select>
+      <select class="in" id="estado-loja" data-act="estado-loja" aria-label="Estado">${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${l.estado===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select>
       <button class="btn" data-act="editar-loja">Editar</button>
       <button class="btn" data-act="duplicar-loja">Duplicar</button>
       <button class="btn danger ghost" data-act="apagar-loja">Apagar</button>
     </div>
   </div>
   <div class="lojadrop" data-lojadrop="${esc(l.id)}">
-  <div class="bar"><h2>Artigos da loja</h2><span class="muted" style="font-size:12.5px">Arraste para aqui as pastas das referências (ex.: <span class="mono">CLL002X17F - 2UN</span>)</span><span class="grow"></span>
+  <div class="bar"><h2>Artigos do projeto</h2><span class="muted" style="font-size:12.5px">Arraste para aqui as pastas das referências (ex.: <span class="mono">CLL002X17F - 2UN</span>)</span><span class="grow"></span>
     <button class="btn" data-act="fab-loja" data-id="${esc(l.id)}">Fabrico ▸</button>
     <button class="btn" data-act="prod-loja" data-id="${esc(l.id)}">Lista de produção ▸</button>
     <button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button></div>
   ${itens.length ? `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojatab" data-t="curso" role="tab">Em curso<span class="cnt">${nCurso}</span></button><button class="${tab==="concluido"?"on":""}" data-act="lojatab" data-t="concluido" role="tab">Concluído<span class="cnt">${nConc}</span></button></div>` : ""}
-  ${itens.length && !vis.length ? `<div class="card empty"><h3>${tab==="concluido" ? "Ainda não há artigos concluídos" : "Todos os artigos desta loja estão concluídos"}</h3><p>${tab==="concluido" ? "Os artigos passam para aqui quando ficam concluídos em todos os setores." : "Veja-os no separador Concluído."}</p></div>` : ""}
+  ${itens.length && !vis.length ? `<div class="card empty"><h3>${tab==="concluido" ? "Ainda não há artigos concluídos" : "Todos os artigos deste projeto estão concluídos"}</h3><p>${tab==="concluido" ? "Os artigos passam para aqui quando ficam concluídos em todos os setores." : "Veja-os no separador Concluído."}</p></div>` : ""}
   ${vis.length ? `<div class="card tw"><table class="rt">
     <thead><tr><th style="width:64px"></th><th>Referência</th><th>Artigo</th><th style="width:90px" class="num">Qtd</th><th style="width:130px">Concluído em</th><th>Observações</th><th>Fase</th><th></th></tr></thead>
     <tbody>${vis.map(({it, i}) => { const a = S.artigos[it.artigoId]; return `
@@ -592,35 +609,35 @@ function vLoja(){
         <td>${(() => { const d = a ? concluidoEm(l.id, it) : null; return d ? `<b style="color:var(--ok)">${d.toLocaleDateString("pt-PT")}</b>` : `<span class="muted">—</span>`; })()}</td>
         <td class="cell"><input id="it-o-${i}" value="${esc(it.obs||"")}" placeholder="—" data-hold data-act="item" data-i="${i}" data-f="obs" aria-label="Observações"></td>
         <td>${a ? faseHtml(itemStatus(l.id, it)) : ""}</td>
-        <td><button class="btn sm ghost danger" data-act="rm-item" data-i="${i}" title="Retirar da loja">✕</button></td>
+        <td><button class="btn sm ghost danger" data-act="rm-item" data-i="${i}" title="Retirar do projeto">✕</button></td>
       </tr>`; }).join("")}</tbody></table></div>`
-  : itens.length ? "" : `<div class="card empty"><h3>Esta loja ainda não tem artigos</h3><p>Escolha os móveis da biblioteca e indique as quantidades.</p><button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button><p class="muted" style="margin:10px 0 0;font-size:12.5px">ou arraste para aqui as pastas das referências (<span class="mono">REFERÊNCIA - 2UN</span>): a quantidade sai do nome e o resto vem da biblioteca.</p></div>`}
-  <div class="lojadrop-hint">Largue as pastas para adicionar à loja</div></div>
+  : itens.length ? "" : `<div class="card empty"><h3>Este projeto ainda não tem artigos</h3><p>Escolha os móveis da biblioteca e indique as quantidades.</p><button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button><p class="muted" style="margin:10px 0 0;font-size:12.5px">ou arraste para aqui as pastas das referências (<span class="mono">REFERÊNCIA - 2UN</span>): a quantidade sai do nome e o resto vem da biblioteca.</p></div>`}
+  <div class="lojadrop-hint">Largue as pastas para adicionar ao projeto</div></div>
   ${emFaltaHtml(l)}`;
 }
 function vLojaM(l, d, itens, vis, tab, nCurso, nConc){
   const pg = lojaProg(l);
   return `
-  <div class="crumbs"><a href="#lojas">‹ Lojas</a></div>
+  <div class="crumbs"><a href="#lojas">‹ Projetos</a></div>
   <div class="mcard">
-    <div class="mrow"><b class="mt" style="font-size:20px">${esc(l.nome)}</b><span class="pill ${estadoClass(l.estado)}">${esc(l.estado||"Em preparação")}</span></div>
+    <div class="mrow"><b class="mt" style="font-size:20px">${esc(l.nome)}</b><span class="pill ${estadoClass(l.estado)}">${esc(projectStateLabel(l.estado||"Em preparação"))}</span></div>
     <div class="mrow msub" style="margin-top:6px"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${itens.length} artigos · ${fmt(artCount(l))} peças</span></div>
     ${pg.t ? `<div class="mprog"><span class="prog"><i style="width:${Math.round(pg.pct*100)}%"></i></span><b>${Math.round(pg.pct*100)}%</b></div>` : ""}
     <div class="mbtns" style="margin-top:12px"><button class="btn pri" data-act="fab-loja" data-id="${esc(l.id)}">Fabrico ▸</button><button class="btn" data-act="prod-loja" data-id="${esc(l.id)}">Lista de produção ▸</button></div>
     <details class="mmore" style="margin-top:6px"><summary>Mais opções ▾</summary>
       <div class="mbtns" style="margin-top:6px">
-        <select class="in mfull" id="estado-loja" data-act="estado-loja" aria-label="Estado">${ESTADOS.map(e=>`<option ${l.estado===e.k?"selected":""}>${e.k}</option>`).join("")}</select>
+        <select class="in mfull" id="estado-loja" data-act="estado-loja" aria-label="Estado">${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${l.estado===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select>
         <button class="btn" data-act="add-artigos">+ Adicionar artigos</button><button class="btn" data-act="editar-loja">Editar</button><button class="btn" data-act="duplicar-loja">Duplicar</button><button class="btn danger" data-act="apagar-loja">Apagar</button>
       </div></details>
   </div>
   ${itens.length ? `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojatab" data-t="curso">Em curso<span class="cnt">${nCurso}</span></button><button class="${tab==="concluido"?"on":""}" data-act="lojatab" data-t="concluido">Concluído<span class="cnt">${nConc}</span></button></div>` : ""}
-  ${!itens.length ? `<div class="mempty">Esta loja ainda não tem artigos.<br><br><button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button></div>`
+  ${!itens.length ? `<div class="mempty">Este projeto ainda não tem artigos.<br><br><button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button></div>`
     : !vis.length ? `<div class="mempty">${tab==="concluido" ? "Ainda não há artigos concluídos." : "Todos os artigos estão concluídos."}</div>`
     : `<div class="mlist">${vis.map(({it, i}) => { const a = S.artigos[it.artigoId]; const cd = a ? concluidoEm(l.id, it) : null; return `
       <div class="mcard">
         <div class="mi-top">${miniThumb(a)}<div class="mi-txt">${a ? `<a class="ref" href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a><div class="mi-nome">${esc(a.nome)}</div>` : `<span style="color:var(--bad)">Artigo removido da biblioteca</span>`}</div>
           <label class="mqty">Qtd<input id="it-q-${i}" type="number" inputmode="numeric" min="0" step="1" value="${esc(it.qtd)}" data-hold data-act="item" data-i="${i}" data-f="qtd"></label></div>
-        <div class="mrow">${a ? faseHtml(itemStatus(l.id, it)) : ""}${cd ? `<span class="due far">em ${cd.toLocaleDateString("pt-PT")}</span>` : ""}<span style="flex:1"></span><button class="btn sm ghost danger" data-act="rm-item" data-i="${i}" title="Retirar da loja">✕</button></div>
+        <div class="mrow">${a ? faseHtml(itemStatus(l.id, it)) : ""}${cd ? `<span class="due far">em ${cd.toLocaleDateString("pt-PT")}</span>` : ""}<span style="flex:1"></span><button class="btn sm ghost danger" data-act="rm-item" data-i="${i}" title="Retirar do projeto">✕</button></div>
         <input class="mobs" id="it-o-${i}" value="${esc(it.obs||"")}" placeholder="Observações" data-hold data-act="item" data-i="${i}" data-f="obs">
       </div>`; }).join("")}</div>`}
   ${emFaltaHtml(l)}`;
@@ -629,12 +646,12 @@ function emFaltaHtml(l){
   const fl = (l.emFalta || []); if (!fl.length) return "";
   const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
   const prontas = fl.filter(f => byRef[String(f.ref).toLowerCase()]).length;
-  return `<div class="bar" style="margin-top:6px"><h2>Referências fora da biblioteca</h2><span class="pill p-atraso" style="background:var(--bad-soft,#fde8e8);color:var(--bad)">${fl.length}</span><span class="muted" style="font-size:12.5px">Importe a pasta destas referências na Biblioteca e depois adicione-as à loja.</span><span class="grow"></span>
+  return `<div class="bar" style="margin-top:6px"><h2>Referências fora da biblioteca</h2><span class="pill p-atraso" style="background:var(--bad-soft,#fde8e8);color:var(--bad)">${fl.length}</span><span class="muted" style="font-size:12.5px">Importe a pasta destas referências na Biblioteca e depois adicione-as ao projeto.</span><span class="grow"></span>
     ${prontas ? `<button class="btn pri" data-act="falta-addall">Adicionar as ${prontas} que já estão na biblioteca</button>` : ""}<button class="btn" data-act="falta-copy">Copiar lista</button></div>
   <div class="card tw"><table class="rt"><thead><tr><th>Referência</th><th>Pasta</th><th class="num">Qtd</th><th>Registada em</th><th>Estado</th><th></th></tr></thead>
   <tbody>${fl.map((f,i) => { const a = byRef[String(f.ref).toLowerCase()]; return `<tr>
     <td class="mono"><b>${esc(f.ref)}</b></td><td class="muted">${esc(f.pasta||"")}</td><td class="num"><b>${fmt(num(f.qtd))}</b></td><td>${f.em ? new Date(f.em).toLocaleDateString("pt-PT") : "—"}</td>
-    <td>${a ? `<span class="pill p-pronta">Já na biblioteca</span> <button class="btn sm pri" data-act="falta-add" data-i="${i}">Adicionar à loja</button>` : `<span style="color:var(--bad);font-size:12.5px;font-weight:600">Não está na biblioteca</span>`}</td>
+    <td>${a ? `<span class="pill p-pronta">Já na biblioteca</span> <button class="btn sm pri" data-act="falta-add" data-i="${i}">Adicionar ao projeto</button>` : `<span style="color:var(--bad);font-size:12.5px;font-weight:600">Não está na biblioteca</span>`}</td>
     <td style="text-align:right"><button class="btn sm ghost danger" data-act="falta-rm" data-i="${i}" title="Retirar da lista">✕</button></td></tr>`; }).join("")}</tbody></table></div>`;
 }
 function faltaParaLoja(l, idxs){
@@ -645,7 +662,7 @@ function faltaParaLoja(l, idxs){
     const ex = c.itens.find(it => it.artigoId === a.id && !it.dataEntrega);
     if (ex) ex.qtd = num(ex.qtd) + num(f.qtd); else c.itens.push({uid: rid(), artigoId: a.id, qtd: num(f.qtd), dataEntrega: "", obs: ""});
     n++; return false; });
-  saveLoja(c); render(true); toast(`${n} referência(s) adicionadas à loja.`);
+  saveLoja(c); render(true); toast(`${n} referência(s) adicionadas ao projeto.`);
 }
 
 /* ---------- view: Biblioteca ---------- */
@@ -673,7 +690,7 @@ function vBiblioteca(){
       <div class="meta">
         <span class="ref">${esc(a.ref||"sem ref.")}</span>
         <span class="nm ${a.nome?"":"muted"}">${esc(a.nome||"Designação por preencher")}</span>
-        <span class="ft"><span>${(a.codigos||[]).length} componentes</span><span>${used[a.id]||0} lojas</span>${a.categoria?`<span>${esc(a.categoria)}</span>`:""}</span>
+        <span class="ft"><span>${(a.codigos||[]).length} componentes</span><span>${used[a.id]||0} projetos</span>${a.categoria?`<span>${esc(a.categoria)}</span>`:""}</span>
       </div>
     </div>`).join("")}</div>`
   : `<div class="card empty"><h3>${arts.length ? "Nenhum artigo encontrado" : "A biblioteca está vazia"}</h3><p>${arts.length ? "Experimente outra pesquisa." : "Crie artigos um a um ou importe a listagem em Excel (referência, designação, categoria)."}</p></div>`}`;
@@ -685,13 +702,13 @@ function vArtigo(){
   if (!a) return `<div class="card empty"><h3>Artigo não encontrado</h3><a class="btn" href="#biblioteca">Voltar à biblioteca</a></div>`;
   const usadas = Object.values(S.lojas).filter(l => (l.itens||[]).some(i => i.artigoId === a.id));
   const t = S.artTab;
-  const tabs = [["geral","Desenho geral",(a.desenhosGerais||[]).length],["comp","Componentes",(a.codigos||[]).length],["codigos","Lista de corte",(a.codigos||[]).length],["processo","Gama operatória",rotaOf(a).length],["lojas","Lojas",usadas.length]];
+  const tabs = [["geral","Desenho geral",(a.desenhosGerais||[]).length],["comp","Componentes",(a.codigos||[]).length],["codigos","Lista de corte",(a.codigos||[]).length],["processo","Gama operatória",rotaOf(a).length],["lojas","Projetos",usadas.length]];
   let body;
   if (t === "geral") body = drawingsPanel(a, "desenhosGerais");
   else if (t === "comp") body = compPanel(a);
   else if (t === "codigos") body = codesPanel(a);
   else if (t === "processo") body = procPanel(a);
-  else body = usadas.length ? `<div class="card tw"><table class="rt"><thead><tr><th>Loja</th><th>Entrega</th><th>Estado</th><th class="num">Qtd</th></tr></thead><tbody>${usadas.map(l=>`<tr class="click" data-go="#loja-${esc(l.id)}"><td>${esc(l.nome)}</td><td>${fmtDate(l.dataEntrega)}</td><td><span class="pill ${estadoClass(l.estado)}">${esc(l.estado)}</span></td><td class="num">${fmt((l.itens||[]).filter(i=>i.artigoId===a.id).reduce((s,i)=>s+num(i.qtd),0))}</td></tr>`).join("")}</tbody></table></div>` : `<div class="card empty"><h3>Ainda não está em nenhuma loja</h3></div>`;
+  else body = usadas.length ? `<div class="card tw"><table class="rt"><thead><tr><th>Projeto</th><th>Entrega</th><th>Estado</th><th class="num">Qtd</th></tr></thead><tbody>${usadas.map(l=>`<tr class="click" data-go="#loja-${esc(l.id)}"><td>${esc(l.nome)}</td><td>${fmtDate(l.dataEntrega)}</td><td><span class="pill ${estadoClass(l.estado)}">${esc(l.estado)}</span></td><td class="num">${fmt((l.itens||[]).filter(i=>i.artigoId===a.id).reduce((s,i)=>s+num(i.qtd),0))}</td></tr>`).join("")}</tbody></table></div>` : `<div class="card empty"><h3>Ainda não está em nenhuma loja</h3></div>`;
   return `
   <div class="crumbs"><a href="#biblioteca">Biblioteca</a> / ${esc(a.ref||a.nome)}</div>
   <div class="card pad head">
@@ -835,7 +852,7 @@ function sectorCell(l, it, st, k){
   return `<td class="pc"><button class="sb ${c.st}" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${k}" title="${esc(setorT(k))}: ${c.done} de ${c.need} componentes · ${esc(location)}${hint}">${lbl}</button>
     ${!locate(l.id, it.uid, k) ? '<small class="muted">Polo pendente</small>' : ""}</td>`;
 }
-// Loja 100% enviada para o Polo 1: todos os artigos com a quantidade toda enviada
+// Projeto 100% enviada para o Polo 1: todos os artigos com a quantidade toda enviada
 function lojaFab100(l){
   const its = (l.itens||[]).filter(it => S.artigos[it.artigoId]);
   return its.length > 0 && its.every(it => num(it.qtd) > 0 && enviado(l.id, it.uid) >= num(it.qtd));
@@ -849,12 +866,12 @@ function vFabrico(){
   const hist = S.fabHist === true;
   const nHist = todas.filter(lojaFab100).length;
   const all = todas.filter(l => hist === lojaFab100(l));
-  if (!todas.length) return `<div class="card empty"><h3>Ainda não há lojas</h3><a class="btn pri" href="#lojas">Ir para Lojas</a></div>`;
+  if (!todas.length) return `<div class="card empty"><h3>Ainda não há projetos</h3><a class="btn pri" href="#lojas">Ir para Projetos</a></div>`;
   const ativas = all.filter(l => l.estado !== "Expedida");
   const histTabs = `<div class="subtabs" role="tablist"><button class="${!hist?"on":""}" data-act="fhist" data-h="0" role="tab">Em curso<span class="cnt">${todas.length - nHist}</span></button><button class="${hist?"on":""}" data-act="fhist" data-h="1" role="tab">Histórico Fabrico<span class="cnt">${nHist}</span></button></div>`;
   const head = `<div class="bar"><h2>Fabrico</h2><span class="grow"></span>
-    ${hist ? "" : `<div class="seg" role="group" aria-label="Vista"><button class="${S.fabMode==="loja"?"on":""}" data-act="fmode" data-m="loja">Por loja</button><button class="${S.fabMode==="setor"?"on":""}" data-act="fmode" data-m="setor">Por setor (picagem)</button></div>`}</div>` + histTabs;
-  if (!all.length) return head + `<div class="card empty"><h3>${hist ? "Ainda não há lojas no histórico" : "Todas as lojas já foram enviadas"}</h3><p>${hist ? "Uma loja passa para aqui quando todos os artigos estiverem 100% enviados para o Polo 1." : "Veja-as no Histórico Fabrico."}</p></div>`;
+    ${hist ? "" : `<div class="seg" role="group" aria-label="Vista"><button class="${S.fabMode==="loja"?"on":""}" data-act="fmode" data-m="loja">Por projeto</button><button class="${S.fabMode==="setor"?"on":""}" data-act="fmode" data-m="setor">Por setor (picagem)</button></div>`}</div>` + histTabs;
+  if (!all.length) return head + `<div class="card empty"><h3>${hist ? "Ainda não há projetos no histórico" : "Todos os projetos já foram enviados"}</h3><p>${hist ? "Um projeto passa para aqui quando todos os artigos estiverem 100% enviados para o Polo 1." : "Veja-as no Histórico Fabrico."}</p></div>`;
   if (S.fabMode === "setor" && !hist){
     const rows = [];
     const pend = {}; SETORES.forEach(x => pend[x.k] = 0);
@@ -882,7 +899,7 @@ function vFabrico(){
     <div class="bar"><h3>${esc(setorT(S.fabSetor))}</h3><span class="muted">${rows.filter(r=>r.c.st!=="done").length} artigos por concluir · ordenado por data de entrega</span><span class="grow"></span>
       <label class="muted"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Mostrar concluídos</label></div>
     ${rows.length ? `<div class="card tw"><table class="rt">
-      <thead><tr><th style="width:64px"></th><th>Loja</th><th>Entrega</th><th>Artigo</th><th class="num">Qtd</th><th>Componentes</th><th>Fase atual</th><th></th></tr></thead>
+      <thead><tr><th style="width:64px"></th><th>Projeto</th><th>Entrega</th><th>Artigo</th><th class="num">Qtd</th><th>Componentes</th><th>Fase atual</th><th></th></tr></thead>
       <tbody>${rows.map(r=>{ const d = dueInfo(r.l); return `<tr>
         <td>${miniThumb(r.a)}</td><td><b>${esc(r.l.nome)}</b></td><td>${fmtDate(r.it.dataEntrega||r.l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></td>
         <td><button class="linkbtn" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}"><span class="mono">${esc(r.a.ref)}</span> ${esc(r.a.nome)}</button></td><td class="num">${fmt(num(r.it.qtd))}</td>
@@ -890,27 +907,27 @@ function vFabrico(){
         <td>${faseHtml(r.st)}</td>
         <td style="text-align:right">${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : !locate(r.l.id, r.it.uid, S.fabSetor)
           ? '<span class="muted">Atribuição pendente</span>' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</td></tr>`; }).join("")}</tbody></table></div>`
-      : `<div class="card empty"><h3>Nada pendente em ${esc(setorT(S.fabSetor))}</h3><p>Os artigos das lojas ativas que passam por este setor já estão picados, ou ainda não têm processo definido.</p></div>`}`;
+      : `<div class="card empty"><h3>Nada pendente em ${esc(setorT(S.fabSetor))}</h3><p>Os artigos dos projetos ativos que passam por este setor já estão picados, ou ainda não têm processo definido.</p></div>`}`;
   }
   if (!S.fabLoja || !S.lojas[S.fabLoja] || !all.includes(S.lojas[S.fabLoja])) S.fabLoja = (ativas[0] || all[0]).id;
   const l = S.lojas[S.fabLoja]; const pg = lojaProg(l); const d = dueInfo(l);
   const itens = (l.itens||[]).map(it => ({it, a:S.artigos[it.artigoId], st:itemStatus(l.id, it)})).filter(x => x.a);
   const concl = itens.filter(x => x.st.fase === "concluido").length;
-  // separadores: em fabrico / enviados (quantidade da loja toda enviada para o Polo 1)
+  // separadores: em fabrico / enviados (quantidade do projeto toda enviada para o Polo 1)
   itens.forEach(x => x.env = num(x.it.qtd) > 0 && enviado(l.id, x.it.uid) >= num(x.it.qtd));
   const nEnv = itens.filter(x => x.env).length, nFab = itens.length - nEnv;
   const ftab = hist ? "enviados" : S.fabTab === "enviados" ? "enviados" : "fabrico";
   const vis = hist ? itens : itens.filter(x => ftab === "enviados" ? x.env : !x.env);
   const ult = hist ? lojaUltEnvio(l) : "";
   if (MOBILE()) return head + `
-  <select class="in mfull" id="f-loja" data-act="floja" aria-label="Loja">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}</option>`).join("")}</select>
+  <select class="in mfull" id="f-loja" data-act="floja" aria-label="Projeto">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}</option>`).join("")}</select>
   <div class="mcard">
     <div class="mrow msub"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${concl}/${itens.length} concluídos</span></div>
     <div class="mprog"><span class="prog"><i style="width:${Math.round(pg.pct*100)}%"></i></span><b>${Math.round(pg.pct*100)}%</b></div>
   </div>
   ${hist ? `<div class="mrow"><span class="pill p-env">✓ 100% enviada para o Polo 1</span>${ult ? `<span class="muted" style="font-size:13px">Último envio ${fmtDT(ult)}</span>` : ""}</div>` : ""}
   ${itens.length && !hist ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}
-  ${!itens.length ? `<div class="mempty">Esta loja ainda não tem artigos.</div>` : !vis.length ? `<div class="mempty">${ftab==="enviados" ? "Ainda não há artigos enviados." : "Todos os artigos já foram enviados."}</div>` : `
+  ${!itens.length ? `<div class="mempty">Este projeto ainda não tem artigos.</div>` : !vis.length ? `<div class="mempty">${ftab==="enviados" ? "Ainda não há artigos enviados." : "Todos os artigos já foram enviados."}</div>` : `
   <p class="mhint">Toque num setor: 1× abre · 2× marca feito · 3× anula</p>
   <div class="mlist">${vis.map(({it,a,st}) => { const ls = envList(l.id, it.uid), e = enviado(l.id, it.uid), u = ls.filter(x => num(x.qtd) > 0).pop(); return `
     <div class="mcard">
@@ -921,9 +938,9 @@ function vFabrico(){
     </div>`; }).join("")}</div>`}`;
   return head + `
   <div class="bar">
-    <select class="in" id="f-loja" data-act="floja" aria-label="Loja">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}${x.estado==="Expedida"?" (expedida)":""}</option>`).join("")}</select>
+    <select class="in" id="f-loja" data-act="floja" aria-label="Projeto">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}${x.estado==="Expedida"?" (expedido)":""}</option>`).join("")}</select>
     ${hist ? `<span class="pill p-env">✓ 100% enviada para o Polo 1</span>${ult ? `<span class="muted">Último envio ${fmtDT(ult)}</span>` : ""}` : `<span class="pill ${estadoClass(l.estado)}">${esc(l.estado)}</span><span class="due ${d.cls}">Entrega ${fmtDate(l.dataEntrega)} · ${d.txt}</span>`}
-    <span class="grow"></span><a class="btn" href="#loja-${esc(l.id)}">Abrir loja</a>
+    <span class="grow"></span><a class="btn" href="#loja-${esc(l.id)}">Abrir projeto</a>
   </div>
   <div class="tiles">
     <div class="card tile"><div class="k">Avanço</div><div class="v">${Math.round(pg.pct*100)}%</div>${progHtml(pg.pct)}</div>
@@ -931,7 +948,7 @@ function vFabrico(){
     <div class="card tile"><div class="k">Picagens feitas</div><div class="v">${pg.d} / ${pg.t}</div></div>
   </div>
   ${itens.length && !hist ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico" role="tab">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados" role="tab">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}
-  ${itens.length && !vis.length ? `<div class="card empty"><h3>${ftab==="enviados" ? "Ainda não há artigos enviados" : "Todos os artigos desta loja já foram enviados"}</h3><p>${ftab==="enviados" ? "Um artigo passa para aqui quando a quantidade da loja estiver toda enviada para o Polo 1." : "Veja-os no separador Enviados."}</p></div>` : ""}
+  ${itens.length && !vis.length ? `<div class="card empty"><h3>${ftab==="enviados" ? "Ainda não há artigos enviados" : "Todos os artigos deste projeto já foram enviados"}</h3><p>${ftab==="enviados" ? "Um artigo passa para aqui quando a quantidade do projeto estiver toda enviada para o Polo 1." : "Veja-os no separador Enviados."}</p></div>` : ""}
   ${vis.length ? `<div class="card tw"><table class="rt">
     <thead><tr><th style="width:64px"></th><th>Artigo</th><th class="num">Qtd</th><th>Fase atual</th><th>Avanço</th>${SETORES.map(x=>`<th class="pc" title="${esc(x.t)}">${esc(x.a)}</th>`).join("")}</tr></thead>
     <tbody>${vis.map(({it,a,st})=>`<tr>
@@ -941,7 +958,7 @@ function vFabrico(){
       ${SETORES.map(x=>sectorCell(l, it, st, x.k)).join("")}</tr>`).join("")}</tbody>
   </table></div>
   <p class="muted" style="margin:0">Clique numa célula para picar os componentes desse setor. ✓ = setor concluído · 2/5 = componentes concluídos · ponto = não passa por esse setor.</p>`
-  : itens.length ? "" : `<div class="card empty"><h3>Esta loja ainda não tem artigos</h3></div>`}`;
+  : itens.length ? "" : `<div class="card empty"><h3>Este projeto ainda não tem artigos</h3></div>`}`;
 }
 // Fabrico por loja: componentes do artigo + gama operatória de cada um, com marcação do que já foi executado
 function itemFabModal(lojaId, uid){
@@ -958,7 +975,7 @@ function itemFabModal(lojaId, uid){
   const fmtTs = ts => { const d = new Date(ts); return isNaN(d) ? "" : d.toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
   const m = openModal(`<header><h2><span class="mono">${esc(a.ref)}</span> · ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
-    <div class="bar"><span class="muted">${esc(a.nome||"")} · <b>${fmt(qItem)}</b> un. nesta loja · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</span><span class="grow"></span>${(a.desenhosGerais||[]).length ? `<button class="btn sm" id="if-geral">Ver desenho geral</button>` : ""}<span id="if-prog"></span></div>
+    <div class="bar"><span class="muted">${esc(a.nome||"")} · <b>${fmt(qItem)}</b> un. neste projeto · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</span><span class="grow"></span>${(a.desenhosGerais||[]).length ? `<button class="btn sm" id="if-geral">Ver desenho geral</button>` : ""}<span id="if-prog"></span></div>
     <div class="ifab" id="if-list"></div>
     <p class="muted" style="margin:0;font-size:12px">${mapped ? "Abra um setor para registar, corrigir ou anular picagens." : "Clique num setor para o marcar como executado (verde). As alterações ficam a laranja até gravar."}</p>
   </div>
@@ -1028,7 +1045,7 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
       <div><span class="mono" style="font-weight:600;color:var(--accent)">${esc(a.ref)}</span> · ${esc(l.nome)}<br><span class="muted">${esc(a.nome||"")}</span></div>
       <div id="ev-modo" style="display:flex;gap:6px"><button class="btn sm" data-m="artigo">Artigo completo</button>${comps.length ? `<button class="btn sm" data-m="comp">Componentes</button>` : ""}</div>
       <div id="ev-art">
-        <div class="muted">Pedido nesta loja: <b>${fmt(tot)}</b> · já enviados: <b>${fmt(ja)}</b> · em falta: <b>${fmt(falta)}</b></div>
+        <div class="muted">Pedido neste projeto: <b>${fmt(tot)}</b> · já enviados: <b>${fmt(ja)}</b> · em falta: <b>${fmt(falta)}</b></div>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted);font-weight:500;margin-top:8px">Quantidade
           <input class="in" id="ev-q" type="number" min="1" step="1" value="${falta || tot || 1}" style="font-size:22px;font-weight:700;width:140px"></label>
       </div>
@@ -1047,7 +1064,7 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
     $$("#ev-modo [data-m]", vr).forEach(b => b.classList.toggle("pri", b.dataset.m === md));
     $("#ev-art", vr).style.display = md === "artigo" ? "" : "none"; $("#ev-comp", vr).style.display = md === "comp" ? "" : "none";
     putMarkup($("#ev-nota", vr), md === "artigo"
-      ? `Ao completar a quantidade da loja, o artigo fica concluído em todos os setores.${falta ? "" : " <b>Já foi tudo enviado</b> — pode reimprimir a etiqueta."} Etiqueta A5 para a <b>${IMPRESSORA}</b>.`
+      ? `Ao completar a quantidade do projeto, o artigo fica concluído em todos os setores.${falta ? "" : " <b>Já foi tudo enviado</b> — pode reimprimir a etiqueta."} Etiqueta A5 para a <b>${IMPRESSORA}</b>.`
       : `Envio parcial: fica registado por peça (não conta como artigo enviado). A etiqueta A5 leva a lista das peças e, se for só uma, o desenho dela.`);
     if (md === "artigo") later(() => { q.focus(); q.select(); }, 30);
   };
@@ -1087,7 +1104,7 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
     busy(true); bt.textContent = imprimir ? "A gerar…" : "A registar…";
     const ev = {lojaId, itemUid: uid, artigoId: a.id, ref: a.ref, loja: l.nome, qtd, destino: "Polo 1", em: now, por: myId};
     const marcas = [];
-    if (!usesOperationMarks(lojaId, uid) && ja + qtd >= tot){   // completo: conclui todos os setores do artigo nesta loja
+    if (!usesOperationMarks(lojaId, uid) && ja + qtd >= tot){   // completo: conclui todos os setores do artigo neste projeto
       for (const x of SETORES){
         const cs = compsOf(a).filter(c => c.processo.includes(x.k)); if (!cs.length) continue;
         const cur = clean((S.picks[pickId(lojaId, uid, x.k)]||{}).comps || {});
@@ -1597,9 +1614,9 @@ function centrosMaqModal(){
   <div class="body">
     <div class="bar">
       <select class="in" id="cm-amb" aria-label="Âmbito">
-        <option value="sel" ${S.prodSel.size ? "" : "disabled"}>Lojas selecionadas na Produção (${S.prodSel.size})</option>
-        <option value="ativas">Todas as lojas ativas</option>
-        <option value="bib">Toda a biblioteca (sem quantidades de loja)</option></select>
+        <option value="sel" ${S.prodSel.size ? "" : "disabled"}>Projetos selecionados na Produção (${S.prodSel.size})</option>
+        <option value="ativas">Todos os projetos ativos</option>
+        <option value="bib">Toda a biblioteca (sem quantidades de projeto)</option></select>
       <input class="in" id="cm-q" placeholder="Procurar referência, peça, programa, material…" style="flex:1;min-width:200px">
     </div>
     ${S.progResumo ? `<div class="notice" style="font-size:12.5px">Última leitura: <b>${fmt(S.progResumo.total)}</b> ficheiros recebidos — ${Object.entries(S.progResumo.porExt).map(([e,v]) => `<b>.${e.toUpperCase()}</b> (${EXT_MAQ[e]}): ${fmt(v.lac)} Lacoste${v.tot ? "" : ` <span style="color:var(--bad)">· nenhum ficheiro recebido</span>`}`).join(" · ")}<br><span class="muted">Se uma máquina aparece sem ficheiros, a pasta/subpasta dela (ex.: <span class="mono">DESENHOS MAESTRO\\HOMAG</span>) não entrou na seleção.</span></div>` : ""}
@@ -1636,7 +1653,7 @@ function centrosMaqModal(){
     filtrados.sort((a,b) => (!a.maqs.length) - (!b.maqs.length) || cmp(a.maqs.join(), b.maqs.join()) || cmp(a.loja, b.loja) || cmp(a.ref, b.ref) || cmp(a.peca, b.peca));
     const bib = st.ambito === "bib";
     putMarkup($("#cm-res", m), filtrados.length ? `<div class="card tw" style="max-height:60vh;overflow:auto"><table class="rt cmtab">
-      <thead><tr><th>Máquina</th>${bib ? "" : "<th>Loja</th>"}<th>Referência</th><th>Peça</th><th>Programa CNC</th><th>Observações</th><th>Tipo de placa</th><th>Corte (mm)</th><th class="num">Qtd</th>${bib ? "" : "<th>Maquinação</th>"}</tr></thead>
+      <thead><tr><th>Máquina</th>${bib ? "" : "<th>Projeto</th>"}<th>Referência</th><th>Peça</th><th>Programa CNC</th><th>Observações</th><th>Tipo de placa</th><th>Corte (mm)</th><th class="num">Qtd</th>${bib ? "" : "<th>Maquinação</th>"}</tr></thead>
       <tbody>${filtrados.map(r => `<tr><td>${r.maqs.length ? r.maqs.map(x => `<span class="maq on" style="cursor:default">${x}</span>`).join(" ") : `<span style="color:var(--bad);font-size:12px;font-weight:600">sem máquina</span>`}</td>${bib ? "" : `<td>${esc(r.loja)}</td>`}<td class="mono">${artLink(r.artId, r.ref)}</td><td class="mono"><b>${esc(r.peca||"—")}</b></td><td class="mono">${esc(r.programa||"")}${r.fich ? `<div class="muted" style="font-size:11px">${esc(r.fich)}</div>` : ""}</td><td>${esc(r.obs||"")}</td><td class="muted">${esc(r.placa||"")}</td><td class="mono">${esc(r.dims)}</td><td class="num"><b>${fmt(r.total)}</b></td>${bib ? "" : `<td>${r.feito ? `<span class="pill p-pronta">✓ Feito</span>` : `<span class="muted">Por fazer</span>`}</td>`}</tr>`).join("")}</tbody></table></div>`
       : `<div class="card empty"><h3>Sem peças para esta pesquisa</h3><p>As máquinas definem-se na coluna Módulo da lista de corte de cada artigo.</p></div>`);
     $("#cm-tot", m).textContent = `${filtrados.length} linhas · ${fmt(filtrados.reduce((s,r) => s + r.total, 0))} peças`;
@@ -1647,7 +1664,7 @@ function centrosMaqModal(){
   $("#cm-res", m).onclick = e => { const b = e.target.closest("[data-act=ver-geral]"); if (b){ e.stopPropagation(); verGeral(b.dataset.id); } };
   $("#cm-xls", m).onclick = () => {
     const bib = st.ambito === "bib";
-    const aoa = [["Máquina", ...(bib ? [] : ["Loja"]), "Referência", "Peça", "Programa CNC", "Ficheiro CNC", "Observações", "Tipo de placa", "Corte (mm)", "Qtd", ...(bib ? [] : ["Maquinação"])],
+    const aoa = [["Máquina", ...(bib ? [] : ["Projeto"]), "Referência", "Peça", "Programa CNC", "Ficheiro CNC", "Observações", "Tipo de placa", "Corte (mm)", "Qtd", ...(bib ? [] : ["Maquinação"])],
       ...filtrados.map(r => [r.maqs.join(" / ") || "sem máquina", ...(bib ? [] : [r.loja]), r.ref, r.peca, r.programa, r.fich, r.obs, r.placa, r.dims, r.total, ...(bib ? [] : [r.feito ? "Feito" : "Por fazer"])])];
     saveXlsx(`Lacoste_centros_maquina_${st.maq}.xlsx`, [["Centros de máquina", aoa, [12, ...(bib ? [] : [16]), 14, 16, 16, 22, 30, 26, 14, 8, ...(bib ? [] : [11])]]]);
   };
@@ -1680,22 +1697,22 @@ function productionOperations(lojas) {
       <option value="">Todos os setores</option>${SETORES.map(step =>
         `<option value="${esc(step.k)}" ${S.prodSector === step.k ? "selected" : ""}>${esc(step.t)}</option>`).join("")}
     </select></div>
-    ${entries.length ? `<div class="tw"><table><thead><tr><th>Loja</th><th>Artigo</th><th>Setor</th><th>Polo</th></tr></thead>
+    ${entries.length ? `<div class="tw"><table><thead><tr><th>Projeto</th><th>Artigo</th><th>Setor</th><th>Polo</th></tr></thead>
       <tbody>${entries.map(({shop,item,ref,sector}) => `<tr><td>${esc(shop.nome)}</td><td>${esc(ref)}</td>
         <td>${esc(setorT(sector))}</td><td>${esc(operationPoleText(shop.id,item.uid,sector))}</td></tr>`).join("")}</tbody></table></div>`
-      : '<p class="muted">Sem operações nas lojas selecionadas para este filtro.</p>'}
+      : '<p class="muted">Sem operações nos projetos selecionados para este filtro.</p>'}
   </div>`;
 }
 function vProducao(){
   const all = sortedLojas();
-  if (!all.length) return `<div class="card empty"><h3>Ainda não há lojas</h3><p>Crie lojas e adicione artigos para gerar listas de produção.</p><a class="btn pri" href="#lojas">Ir para Lojas</a></div>`;
+  if (!all.length) return `<div class="card empty"><h3>Ainda não há projetos</h3><p>Crie projetos e adicione artigos para gerar listas de produção.</p><a class="btn pri" href="#lojas">Ir para Projetos</a></div>`;
   for (const id of [...S.prodSel]) if (!S.lojas[id]) S.prodSel.delete(id);
   const {lojas, linhas, cons, artigosList} = prodData();
   const multi = lojas.length > 1;
   const totPecas = linhas.reduce((s,r)=>s+r.total,0);
   const semCodigos = [...new Set(lojas.flatMap(l => (l.itens||[]).filter(i => prodInc(l, i)).map(i => S.artigos[i.artigoId]).filter(a => a && !(a.codigos||[]).length).map(a => a.ref||a.nome)))];
   let table;
-  if (!lojas.length) table = `<div class="card empty"><h3>Escolha uma ou mais lojas</h3><p>A lista de corte multiplica as peças de cada artigo pela quantidade pedida na loja e junta as peças iguais.</p></div>`;
+  if (!lojas.length) table = `<div class="card empty"><h3>Escolha um ou mais projetos</h3><p>A lista de corte multiplica as peças de cada artigo pela quantidade pedida no projeto e junta as peças iguais.</p></div>`;
   else if (S.prodMode === "consolidado"){
     let prev = null;
     const body = cons.map(r => { let g = ""; if (grupoOf(r) !== prev){ prev = grupoOf(r); g = `<tr class="grp"><td colspan="${COLS.length+1}">${esc(prev || "Sem material")}</td></tr>`; }
@@ -1706,13 +1723,13 @@ function vProducao(){
       <tfoot><tr><td class="num">${fmt(totPecas)}</td><td colspan="${COLS.length}">${cons.length} peças distintas</td></tr></tfoot></table></div>`;
   }
   else table = `<div class="card tw"><table class="corte" style="min-width:1600px">
-      <thead><tr>${multi?'<th rowspan="2" class="ch">Loja</th>':""}<th rowspan="2" class="ch">Artigo</th><th rowspan="2" class="ch">Qtd art.</th>${colHeads().replace(/^<tr>|<\/tr><tr>[\s\S]*$/g,"")}<th rowspan="2" class="ch">Total</th></tr><tr>${colHeads().split("</tr><tr>")[1]}</thead>
+      <thead><tr>${multi?'<th rowspan="2" class="ch">Projeto</th>':""}<th rowspan="2" class="ch">Artigo</th><th rowspan="2" class="ch">Qtd art.</th>${colHeads().replace(/^<tr>|<\/tr><tr>[\s\S]*$/g,"")}<th rowspan="2" class="ch">Total</th></tr><tr>${colHeads().split("</tr><tr>")[1]}</thead>
       <tbody>${linhas.map(r=>`<tr>${multi?`<td>${esc(r.loja)}</td>`:""}<td class="mono">${artLink(r.artId, r.ref||r.artigo)}</td><td class="num">${fmt(r.artQtd)}</td>${COLS.map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`).join("")}</tbody>
       <tfoot><tr><td colspan="${COLS.length+(multi?3:2)}">${linhas.length} linhas</td><td class="num">${fmt(totPecas)}</td></tr></tfoot></table></div>`;
   return `
   <div class="bar"><h2>Lista de produção</h2><span class="grow"></span>
     <div class="seg" role="group" aria-label="Modo"><button class="${S.prodMode==="consolidado"?"on":""}" data-act="pmode" data-m="consolidado">Lista de corte (junta)</button><button class="${S.prodMode==="artigo"?"on":""}" data-act="pmode" data-m="artigo">Por artigo</button></div>
-    <button class="btn pri" data-act="criar-lista" title="Lista de corte de uma loja inteira ou de um artigo, multiplicada pelas quantidades, para Excel">＋ Criar lista de corte</button>
+    <button class="btn pri" data-act="criar-lista" title="Lista de corte de um projeto inteiro ou de um artigo, multiplicada pelas quantidades, para Excel">＋ Criar lista de corte</button>
     <button class="btn" data-act="centros-maq" title="Atualiza as máquinas a partir dos programas CNC das pastas e mostra as peças por máquina">🔍 Pesquisar Centros de Máquina</button><input type="file" id="in-progs" webkitdirectory directory multiple hidden data-act="progs">
     <button class="btn" data-act="copiar-prod" ${lojas.length?"":"disabled"}>Copiar</button>
     <button class="btn pri" data-act="export-prod" ${lojas.length?"":"disabled"}>Exportar Excel</button>
@@ -1722,7 +1739,7 @@ function vProducao(){
       && compsOf(S.artigos[i.artigoId] || {}).some(c => c.processo.includes("corte"))))
     .map(l => `<a class="btn" href="${esc(cutListUrl(l.id, S.prodPole))}" aria-label="Exportar lista de corte (CSV) · ${esc(l.nome)}">Exportar lista de corte (CSV) · ${esc(l.nome)}</a>`).join("") : ""}
   <div class="card pad" style="display:flex;flex-direction:column;gap:8px">
-    <div class="bar"><b>Lojas</b><span class="muted">${lojas.length} de ${all.length} selecionadas</span><span class="grow"></span><button class="btn sm ghost" data-act="psel-all">Todas as ativas</button><button class="btn sm ghost" data-act="psel-none">Limpar</button></div>
+    <div class="bar"><b>Projetos</b><span class="muted">${lojas.length} de ${all.length} selecionados</span><span class="grow"></span><button class="btn sm ghost" data-act="psel-all">Todos os ativos</button><button class="btn sm ghost" data-act="psel-none">Limpar</button></div>
     <div class="chips">${all.map(l=>{ const d=dueInfo(l); return `<button class="chip ${S.prodSel.has(l.id)?"on":""}" data-act="psel" data-id="${esc(l.id)}">${esc(l.nome)} <span class="due ${d.cls}">${fmtDate(l.dataEntrega)}</span></button>`; }).join("")}</div>
   </div>
   ${productionOperations(lojas)}
@@ -1739,27 +1756,32 @@ function vProducao(){
 
 /* ---------- forms ---------- */
 function lojaForm(l = {}){
-  const m = openModal(`<header><h2>${l._novo?"Duplicar loja":l.id?"Editar loja":"Nova loja"}</h2><button class="btn ghost" data-close>✕</button></header>
+  const isNew = !l.id || l._novo;
+  const types = platform.projectTypes().filter(type => type.active || (!isNew && l.projectTypeId === type.id));
+  const m = openModal(`<header><h2>${l._novo?"Duplicar projeto":l.id?"Editar projeto":"Novo projeto"}</h2><button class="btn ghost" data-close>✕</button></header>
   <form class="body form" id="f-loja">
-    <label class="full">Nome da loja<input class="in" id="fl-nome" name="nome" required value="${esc(l.nome||"")}" placeholder="Ex.: Lacoste Colombo"></label>
+    <label class="full">Nome do projeto<input class="in" id="fl-nome" name="nome" required value="${esc(l.nome||"")}" placeholder="Ex.: Lacoste Colombo"></label>
+    <label><span id="fl-project-type-label">Tipo de projeto</span><select class="in" name="projectTypeId" aria-labelledby="fl-project-type-label" ${isNew ? "required" : ""}>
+      <option value="">${isNew ? "Escolha o tipo" : "Sem tipo"}</option>
+      ${types.map(type => `<option value="${esc(type.id)}" ${l.projectTypeId === type.id ? "selected" : ""}>${esc(type.name)}${type.active ? "" : " (arquivado)"}</option>`).join("")}
+    </select></label>
     <label>Nº encomenda<input class="in mono" id="fl-codigo" name="codigo" value="${esc(l.codigo||"")}"></label>
     <label>Data de entrega<input class="in" id="fl-data" name="dataEntrega" type="date" value="${esc(l.dataEntrega||"")}"></label>
     <label>Cidade<input class="in" id="fl-cidade" name="cidade" value="${esc(l.cidade||"")}"></label>
     <label>País<input class="in" id="fl-pais" name="pais" value="${esc(l.pais||"")}"></label>
-    <label class="full">Estado<select class="in" id="fl-estado" name="estado">${ESTADOS.map(e=>`<option ${(l.estado||"Em preparação")===e.k?"selected":""}>${e.k}</option>`).join("")}</select></label>
+    <label class="full">Estado<select class="in" id="fl-estado" name="estado">${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${(l.estado||"Em preparação")===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select></label>
     <label class="full">Notas<textarea class="in" id="fl-notas" name="notas" rows="3">${esc(l.notas||"")}</textarea></label>
   </form>
   <footer><button class="btn" data-close>Cancelar</button><button class="btn pri" form="f-loja">Gravar</button></footer>`);
   $("#f-loja", m).onsubmit = async e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
-    const isNew = !l.id || l._novo;
     const loja = {...l, ...f, id: l.id || newId("lojas"), itens: l.itens || []}; delete loja._novo;
     if (isNew) loja.criadoEm = new Date().toISOString();
     const submit = $("button[form='f-loja']", m);
     if (submit.disabled) return;
     submit.disabled = true;
-    try { await saveLoja(loja, true); } catch (error) {
+    try { await saveLoja(loja, true, true); } catch (error) {
       toast(error.message); submit.disabled = false; return;
     }
     closeModal();
@@ -1803,7 +1825,7 @@ function pickerModal(l){
     const list = sortedArtigos().filter(a => !q || [a.ref,a.nome,a.categoria].join(" ").toLowerCase().includes(q));
     putMarkup($("#pk-list", m), list.length ? `<table class="rt"><thead><tr><th style="width:36px"></th><th style="width:64px"></th><th>Referência</th><th>Artigo</th><th>Categoria</th><th style="width:100px">Qtd</th></tr></thead><tbody>${list.map(a=>`
       <tr><td><input type="checkbox" id="pk-c-${esc(a.id)}" data-id="${esc(a.id)}" ${sel[a.id]?"checked":""} aria-label="Selecionar ${esc(a.ref)}"></td><td>${miniThumb(a)}</td>
-      <td class="mono">${esc(a.ref)}</td><td>${esc(a.nome)} ${inStore.has(a.id)?'<span class="tag">já na loja</span>':""}</td><td class="muted">${esc(a.categoria||"")}</td>
+      <td class="mono">${esc(a.ref)}</td><td>${esc(a.nome)} ${inStore.has(a.id)?'<span class="tag">já no projeto</span>':""}</td><td class="muted">${esc(a.categoria||"")}</td>
       <td><input class="in n" style="width:80px" type="number" min="1" id="pk-n-${esc(a.id)}" data-qid="${esc(a.id)}" value="${sel[a.id]||1}" aria-label="Quantidade"></td></tr>`).join("")}</tbody></table>`
       : `<div class="empty">${Object.keys(S.artigos).length?"Nenhum artigo encontrado.":"A biblioteca está vazia. Crie artigos primeiro."}</div>`);
     $("#pk-info", m).textContent = Object.keys(sel).length + " selecionados";
@@ -2071,14 +2093,14 @@ async function lojaDrop(lojaId, dt){
   const ok = lst.filter(x => x.a), falta = lst.filter(x => !x.a);
   const atual = id => (l.itens||[]).filter(i => i.artigoId === id).reduce((s,i) => s + num(i.qtd), 0);
   const jaTem = ok.filter(x => atual(x.a.id) > 0).length;
-  const m = openModal(`<header><h2>Adicionar à loja ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
+  const m = openModal(`<header><h2>Adicionar ao projeto ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
     <p style="margin:0"><b>${ok.length}</b> referências encontradas na biblioteca · <b>${fmt(ok.reduce((s,x) => s + x.qtd, 0))}</b> unidades${falta.length ? ` · <span style="color:var(--bad)"><b>${falta.length}</b> não estão na biblioteca</span>` : ""}</p>
-    ${jaTem ? `<div style="display:flex;gap:14px;font-size:13px"><label><input type="radio" name="dq" value="sub" checked> Substituir as quantidades que já estão na loja</label><label><input type="radio" name="dq" value="soma"> Somar</label></div>` : ""}
+    ${jaTem ? `<div style="display:flex;gap:14px;font-size:13px"><label><input type="radio" name="dq" value="sub" checked> Substituir as quantidades que já estão no projeto</label><label><input type="radio" name="dq" value="soma"> Somar</label></div>` : ""}
     <div class="card tw" style="max-height:52vh;overflow:auto"><table class="rt">
-      <thead><tr><th style="width:56px"></th><th>Referência</th><th>Artigo</th><th class="num">Na loja</th><th class="num" style="width:90px">Qtd</th><th></th></tr></thead>
+      <thead><tr><th style="width:56px"></th><th>Referência</th><th>Artigo</th><th class="num">No projeto</th><th class="num" style="width:90px">Qtd</th><th></th></tr></thead>
       <tbody>${lst.map((x,i) => x.a ? `<tr><td>${miniThumb(x.a)}</td><td class="mono">${esc(x.a.ref)}</td><td>${esc(x.a.nome||"")}${(x.a.codigos||[]).length ? "" : ` <span class="muted" style="font-size:11.5px">(sem lista de corte)</span>`}</td><td class="num muted">${atual(x.a.id) ? fmt(atual(x.a.id)) : "—"}</td><td class="cell"><input class="n" type="number" min="0" step="1" value="${x.qtd}" data-dq="${i}"></td><td><input type="checkbox" checked data-dc="${i}" title="Incluir"></td></tr>`
-        : `<tr><td></td><td class="mono" style="color:var(--bad)">${esc(x.ref)}</td><td style="color:var(--bad);font-size:12.5px">Não está na biblioteca — fica na lista "fora da biblioteca" desta loja</td><td class="num muted">—</td><td class="cell"><input class="n" type="number" min="0" step="1" value="${x.qtd}" data-dq="${i}"></td><td><input type="checkbox" checked data-dc="${i}" title="Guardar na lista"></td></tr>`).join("")}</tbody></table></div>
+        : `<tr><td></td><td class="mono" style="color:var(--bad)">${esc(x.ref)}</td><td style="color:var(--bad);font-size:12.5px">Não está na biblioteca — fica na lista "fora da biblioteca" deste projeto</td><td class="num muted">—</td><td class="cell"><input class="n" type="number" min="0" step="1" value="${x.qtd}" data-dq="${i}"></td><td><input type="checkbox" checked data-dc="${i}" title="Guardar na lista"></td></tr>`).join("")}</tbody></table></div>
   </div>
   <footer><span class="muted" style="font-size:12.5px">Desenhos, lista de corte, componentes e gama operatória vêm da biblioteca.</span><span style="flex:1"></span><button class="btn" data-close>Cancelar</button><button class="btn pri big" id="ld-ok">${ok.length ? `Adicionar ${ok.length} referências` : ""}${ok.length && falta.length ? " + " : ""}${falta.length ? `guardar ${falta.length} em falta` : ""}</button></footer>`, "wide");
   $("#ld-ok", m).onclick = () => {
@@ -2293,15 +2315,15 @@ function criarListaModal(){
   const st = {tipo: "loja", loja: (lojas.find(l => S.prodSel.has(l.id)) || lojas[0] || {}).id || "", art: "", qtd: 1, lojaArt: "", porArtigo: false};
   const m = openModal(`<header><h2>Criar lista de corte</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
-    <div class="seg" role="group" id="cl-tipo"><button data-t="loja">Por loja</button><button data-t="artigo">Por artigo</button></div>
+    <div class="seg" role="group" id="cl-tipo"><button data-t="loja">Por projeto</button><button data-t="artigo">Por artigo</button></div>
     <div id="cl-loja">
-      <label class="clf">Loja<select class="in" id="cl-l">${lojas.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}${l.codigo ? " · " + esc(l.codigo) : ""} — ${fmtDate(l.dataEntrega)}</option>`).join("")}</select></label>
+      <label class="clf">Projeto<select class="in" id="cl-l">${lojas.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}${l.codigo ? " · " + esc(l.codigo) : ""} — ${fmtDate(l.dataEntrega)}</option>`).join("")}</select></label>
     </div>
     <div id="cl-arts" style="display:none"></div>
     <div id="cl-art" style="display:none">
       <label class="clf">Artigo<input class="in" id="cl-a" list="cl-al" placeholder="Escreva a referência…" autocomplete="off"><datalist id="cl-al">${arts.map(a => `<option value="${esc(a.ref)}">${esc(a.nome||"")}</option>`).join("")}</datalist></label>
       <div class="bar" style="margin-top:8px">
-        <label class="clf" style="flex:1">Quantidade da loja (opcional)<select class="in" id="cl-la"><option value="">— indicar à mão —</option></select></label>
+        <label class="clf" style="flex:1">Quantidade do projeto (opcional)<select class="in" id="cl-la"><option value="">— indicar à mão —</option></select></label>
         <label class="clf">Quantidade de móveis<input class="in" id="cl-q" type="number" min="1" step="1" value="1" style="width:120px"></label>
       </div>
     </div>
@@ -2332,7 +2354,7 @@ function criarListaModal(){
       if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
     }
     const d = dados();
-    if (!d){ putMarkup($("#cl-prev", m), `<span class="muted">${st.tipo === "loja" ? "Escolha uma loja." : "Escolha um artigo da biblioteca (com lista de corte)."}</span>`); $("#cl-xls", m).disabled = true; return; }
+    if (!d){ putMarkup($("#cl-prev", m), `<span class="muted">${st.tipo === "loja" ? "Escolha um projeto." : "Escolha um artigo da biblioteca (com lista de corte)."}</span>`); $("#cl-xls", m).disabled = true; return; }
     const ls = linhasDe(d), semLista = st.tipo === "loja" ? (d.loja.itens||[]).map(i => S.artigos[i.artigoId]).filter(a => a && !(a.codigos||[]).length) : [];
     const mats = new Set(ls.map(grupoOf));
     putMarkup($("#cl-prev", m), `<b>${esc(d.titulo)}</b>${d.sub ? ` · <span class="muted">${esc(d.sub)}</span>` : ""}<br>
@@ -2528,7 +2550,7 @@ function matCode(r){
   return MAT_EXC[c] || c;
 }
 function corteLojaAoa(lojas){
-  // ordem: loja → artigos pela ordem da loja → peças pela ordem da lista de corte do artigo
+  // ordem: loja → artigos pela ordem do projeto → peças pela ordem da lista de corte do artigo
   const itens = [];
   for (const l of lojas) for (const it of (l.itens||[])){ const a = S.artigos[it.artigoId]; if (a && prodInc(l, it)) itens.push({a, q: num(it.qtd), loja: l.nome || ""}); }
   return corteItensAoa(itens);
@@ -2581,11 +2603,11 @@ async function saveCorteXlsx(filename, aoa, widths){
 function prodSheets(){
   const {lojas, linhas, cons, artigosList} = prodData();
   const hoje = new Date().toLocaleDateString("pt-PT");
-  const cab = [["Média 6 · Projeto Lacoste — Lista de produção"],["Lojas", lojas.map(l=>l.nome).join(", ")],["Entrega", lojas.map(l=>fmtDate(l.dataEntrega)).join(", ")],["Gerado em", hoje],[]];
+  const cab = [["FAMO — Lista de produção"],["Projetos", lojas.map(l=>l.nome).join(", ")],["Entrega", lojas.map(l=>fmtDate(l.dataEntrega)).join(", ")],["Gerado em", hoje],[]];
   const s1 = corteAoa(cons.map(r => ({...r, qtd: r.total})), cab, ["Origem"], r => [Object.entries(r.origens).map(([k,v])=>k+": "+v).join("; ")]);
-  const s2 = [...cab, ["Loja","Referência","Artigo","Qtd art.", ...COLS.map(c => (c.g ? {fin:"Final ",cor:"Corte ",orl:"Orla "}[c.g] : "") + c.t), "Total"], ...linhas.map(r=>[r.loja,r.ref,r.artigo,r.artQtd, ...COLS.map(c => c.n ? (num(r[c.k])||r[c.k]) : r[c.k]), r.total])];
-  const s3 = [...cab, ["Loja","Referência","Artigo","Qtd","Entrega","Obs."], ...artigosList.map(a=>[a.loja,a.ref,a.nome,a.qtd,fmtDate(a.entrega),a.obs])];
-  const s4 = [...cab, ["Loja","Referência","Artigo","Qtd","Fase atual","Avanço %", ...SETORES.map(x=>x.t)]];
+  const s2 = [...cab, ["Projeto","Referência","Artigo","Qtd art.", ...COLS.map(c => (c.g ? {fin:"Final ",cor:"Corte ",orl:"Orla "}[c.g] : "") + c.t), "Total"], ...linhas.map(r=>[r.loja,r.ref,r.artigo,r.artQtd, ...COLS.map(c => c.n ? (num(r[c.k])||r[c.k]) : r[c.k]), r.total])];
+  const s3 = [...cab, ["Projeto","Referência","Artigo","Qtd","Entrega","Obs."], ...artigosList.map(a=>[a.loja,a.ref,a.nome,a.qtd,fmtDate(a.entrega),a.obs])];
+  const s4 = [...cab, ["Projeto","Referência","Artigo","Qtd","Fase atual","Avanço %", ...SETORES.map(x=>x.t)]];
   for (const l of lojas) for (const it of (l.itens||[])){ const a = S.artigos[it.artigoId]; const st = itemStatus(l.id, it); if (!a || !st) continue;
     s4.push([l.nome, a.ref, a.nome, num(it.qtd), st.fase==="sem"?"Sem gama operatória":st.fase==="concluido"?"Concluído":setorT(st.fase), Math.round(st.pct*100), ...SETORES.map(x=>{ const c = st.per[x.k]; return c.st==="na" ? "" : c.st==="done" ? "OK" : `${c.done}/${c.need}`; })]); }
   return {lojas, sheets:[["Estado de fabrico", s4, [22,14,30,6,16,9,...SETORES.map(()=>10)]],["Lista de corte", s1, [5,7,7,5,7,7,5,16,16,8,34,30,5,5,5,5,5,6,40]],["Corte por artigo", s2, [20,14,20,8,5,7,7,5,7,7,5,16,16,8,34,30,5,5,5,5,5,6,8]],["Artigos", s3, [22,14,34,6,12,24]]]};
@@ -2655,7 +2677,7 @@ listen(document, "click", async e => {
     case "nova-loja": lojaForm(); break;
     case "editar-loja": lojaForm(clean({...l, id:l.id})); break;
     case "duplicar-loja": { const c = clean(l); c.id = newId("lojas"); c.nome = l.nome + " (cópia)"; c.estado = "Em preparação"; c.criadoEm = new Date().toISOString(); c._novo = true; lojaForm(c); break; }
-    case "apagar-loja": if (await confirmBox(`Apagar a loja <b>${esc(l.nome)}</b> e a sua lista de artigos? Os artigos da biblioteca ficam intactos.`)){ delete S.lojas[l.id]; await removeDoc("lojas/"+l.id); location.hash = "#lojas"; } break;
+    case "apagar-loja": if (await confirmBox(`Apagar o projeto <b>${esc(l.nome)}</b> e a sua lista de artigos? Os artigos da biblioteca ficam intactos.`)){ delete S.lojas[l.id]; await removeDoc("lojas/"+l.id); location.hash = "#lojas"; } break;
     case "add-artigos": pickerModal(l); break;
     case "falta-add": faltaParaLoja(l, [i]); break;
     case "falta-addall": faltaParaLoja(l, (l.emFalta||[]).map((_,k) => k)); break;
@@ -2677,7 +2699,7 @@ listen(document, "click", async e => {
     case "duplicar-artigo": { const {id, criadoEm, ...rest} = clean(a); artigoForm({...rest, ref:(a.ref||"")+"-B", nome:a.nome}, a); break; }
     case "apagar-artigo": {
       const n = Object.values(S.lojas).filter(x => (x.itens||[]).some(it => it.artigoId === a.id)).length;
-      if (await confirmBox(`Apagar o artigo <b>${esc(a.ref)} · ${esc(a.nome)}</b>, os seus desenhos e a lista de corte?${n?`<br><br><b style="color:var(--bad)">Está em ${n} loja(s)</b>; nessas lojas aparecerá como removido.`:""}`)){
+      if (await confirmBox(`Apagar o artigo <b>${esc(a.ref)} · ${esc(a.nome)}</b>, os seus desenhos e a lista de corte?${n?`<br><br><b style="color:var(--bad)">Está em ${n} projeto(s)</b>; nesses projetos aparecerá como removido.`:""}`)){
         const ids = [...(a.desenhosGerais||[]), ...(a.componentes||[])].map(d=>d.id);
         delete S.artigos[a.id]; await removeDoc("artigos/"+a.id);
         if (assets) for (const id of ids) if (!assetInUse(id)) assets.delete(id).catch(()=>{});
@@ -2731,8 +2753,8 @@ listen(document, "click", async e => {
     case "desenho-pdf": desenhoEscolha(S.artigos[S.id], t); break;
     case "centros-maq": centrosMaqInicio(); break;
     case "criar-lista": criarListaModal(); break;
-    case "export-prod": { const {lojas} = prodData(); if (!lojas.length) break; const nm = lojas.length === 1 ? safeName(lojas[0].nome) : `${lojas.length}_lojas`;
-      const aoa = corteLojaAoa(lojas); if (aoa.length < 2){ toast("Os artigos destas lojas não têm lista de corte."); break; }
+    case "export-prod": { const {lojas} = prodData(); if (!lojas.length) break; const nm = lojas.length === 1 ? safeName(lojas[0].nome) : `${lojas.length}_projetos`;
+      const aoa = corteLojaAoa(lojas); if (aoa.length < 2){ toast("Os artigos destes projetos não têm lista de corte."); break; }
       saveCorteXlsx(`Lista_de_corte_${nm}.xlsx`, aoa, [18,14,12,6,8,8,24,16,40,16,11,14]); break; }
     case "copiar-prod": { const {sheets} = prodSheets(); const s = S.prodMode === "consolidado" ? sheets[1][1] : sheets[2][1]; /* lista de corte / por artigo */ copyText(s.map(r=>r.join("\t")).join("\n")); break; }
   }
@@ -2753,7 +2775,8 @@ listen(document, "change", e => {
   const t = e.target, act = t.dataset && t.dataset.act; if (!act) return;
   if (roBloq(act)){ roAviso(); render(true); return; }
   const i = +t.dataset.i, f = t.dataset.f;
-  if (act === "floja"){ S.fabLoja = t.value; render(true); }
+  if (act === "f-project-type"){ S.fProjectType = t.value; render(true); }
+  else if (act === "floja"){ S.fabLoja = t.value; render(true); }
   else if (act === "fab-pole"){ S.fabPole = t.value; render(true); }
   else if (act === "prod-pole"){ S.prodPole = t.value; render(true); }
   else if (act === "prod-sector"){ S.prodSector = t.value; render(true); }

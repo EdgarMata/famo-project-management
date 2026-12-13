@@ -10,26 +10,29 @@ import {
 
 export type Theme = 'light' | 'dark';
 
+export type ThemePreference = Theme | 'system';
+
 export const THEME_STORAGE_KEY = 'famo-theme';
 
 interface ThemeContextValue {
   theme: Theme;
+  preference: ThemePreference;
   toggleTheme: () => void;
-  setTheme: (next: Theme) => void;
+  setTheme: (next: ThemePreference) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function readStoredTheme(): Theme | null {
+function readStoredTheme(): ThemePreference {
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === 'light' || stored === 'dark') {
+    if (stored === 'light' || stored === 'dark' || stored === 'system') {
       return stored;
     }
   } catch {
     // Ignore storage failures in restricted browser modes.
   }
-  return null;
+  return 'system';
 }
 
 function detectSystemTheme(): Theme {
@@ -43,19 +46,26 @@ function detectSystemTheme(): Theme {
   return 'light';
 }
 
-export function resolveInitialTheme(): Theme {
-  return readStoredTheme() ?? detectSystemTheme();
-}
-
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(resolveInitialTheme);
+  const [preference, setPreference] = useState(readStoredTheme);
+  const [systemTheme, setSystemTheme] = useState(detectSystemTheme);
+  const theme = preference === 'system' ? systemTheme : preference;
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemTheme(media.matches ? 'dark' : 'light');
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
+  const setTheme = useCallback((next: ThemePreference) => {
+    setPreference(next);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
@@ -68,8 +78,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [setTheme, theme]);
 
   const value = useMemo(
-    () => ({ theme, toggleTheme, setTheme }),
-    [theme, toggleTheme, setTheme],
+    () => ({ theme, preference, toggleTheme, setTheme }),
+    [theme, preference, toggleTheme, setTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

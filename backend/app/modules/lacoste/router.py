@@ -21,6 +21,8 @@ from app.modules.identity.dependencies import get_access, get_app_settings, get_
 from app.modules.identity.permissions import Access, forbidden
 from app.modules.identity.models import UserAccount
 from app.modules.lacoste import service
+from app.modules.identity.access_admin import confirm_admin
+from app.modules.lacoste.project_types import ProjectTypeUpdate, save_types, type_snapshot
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.catalogue import create_blob
 from app.modules.lacoste.shipping import register_mapped_shipment
@@ -66,6 +68,7 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
                   access: Access = Depends(require_legacy_read)) -> Response:
     data = service.snapshot(db)
     data["project_poles"] = access.poles
+    data["project_types"] = type_snapshot(db)["types"]
     data["routing"] = access.routing.settings
     data["operation_poles"] = access.routing.assignments
     if not access.global_action("drawings.read"):
@@ -83,7 +86,22 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
 @router.get("/backup/snapshot", dependencies=[Depends(require_superadmin)])
 def backup_snapshot(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
-    return service.snapshot(db)
+    return service.snapshot(db) | {"project_type_settings": type_snapshot(db)}
+
+
+@router.get("/project-types", dependencies=[Depends(require_superadmin)])
+def get_project_types(response: Response, db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return type_snapshot(db)
+
+
+@router.put("/project-types", dependencies=[Depends(require_csrf)])
+def update_project_types(payload: ProjectTypeUpdate, response: Response,
+                         actor: UserAccount = Depends(require_superadmin), db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    confirm_admin(db, actor)
+    service.lock_workspace(db)
+    return save_types(db, payload)
 
 
 @router.get("/cut-export")
@@ -109,7 +127,7 @@ def profiles(payload: ProfileInput, db: Session = Depends(get_db_session)) -> di
 
 
 @router.put("/docs/{collection}/{key}", status_code=204, dependencies=[Depends(require_csrf)])
-def save_record(collection: Collection, key: str, data: dict,
+def save_record(collection: Collection, key: str, data: dict, require_project_type: bool = False,
                 db: Session = Depends(get_db_session), settings: Settings = Depends(get_app_settings),
                 access: Access = Depends(get_access)) -> Response:
     action = "marks.record" if collection == "picagens" else "technical.edit"
@@ -123,7 +141,8 @@ def save_record(collection: Collection, key: str, data: dict,
         register_mapped_shipment(db, access, record)
     else:
         protect_scoped_records(db, access, [record])
-        service.import_records(db, ImportInput(records=[record], replace=True), Path(settings.document_storage_path))
+        service.import_records(db, ImportInput(records=[record], replace=True), Path(settings.document_storage_path),
+                               require_project_type=require_project_type, restoring=False)
     return Response(status_code=204)
 
 

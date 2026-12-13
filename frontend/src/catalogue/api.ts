@@ -252,7 +252,7 @@ export interface PilotItem {
 
 export interface PilotWork {
   awaiting_scope: boolean;
-  projects: { id: string; name: string; pole: string | null; items: PilotItem[]; can_export: boolean }[];
+  projects: { id: string; name: string; pole: string | null; items: PilotItem[]; can_export: boolean; project_type?: { id: string; name: string; active: boolean } | null }[];
 }
 
 const pilotProject = (project: string) => '/pilot/projects/' + encodeURIComponent(project);

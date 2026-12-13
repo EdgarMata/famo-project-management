@@ -79,7 +79,7 @@ export function BackupDialog({ platform, close }: { platform: Platform; close: (
     <div className="bar"><h2 id="sd-title">Cópia de dados</h2><span className="grow" />
       <button className="btn sm" id="sd-close" type="button" onClick={close} disabled={busy}>Fechar</button>
     </div>
-    <p>Importe a exportação da aplicação original. Os identificadores de artigos, lojas, linhas, picagens, envios e ficheiros são preservados.</p>
+    <p>Importe a exportação da aplicação original. Os identificadores de artigos, projetos, linhas, picagens, envios e ficheiros são preservados.</p>
     <input className="in" type="file" accept=".zip,application/zip" id="sd-file" aria-label="Ficheiro ZIP"
       disabled={busy} onChange={(event) => {
         const file = event.currentTarget.files?.[0];

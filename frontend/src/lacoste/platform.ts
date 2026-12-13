@@ -4,8 +4,13 @@ import type { RoutingSettings } from './routingRules';
 export type Collection = 'artigos' | 'lojas' | 'picagens' | 'envios';
 export const collections: Collection[] = ['artigos', 'lojas', 'picagens', 'envios'];
 export interface ExchangeRecord { id: string; data: Record<string, unknown> }
+export interface ProjectType { id: string; name: string; active: boolean }
+export interface ProjectTypeSettings { revision: number; types: ProjectType[] }
+
 export interface Snapshot {
   collections: Record<Collection, ExchangeRecord[]>;
+  project_types?: ProjectType[];
+  project_type_settings?: ProjectTypeSettings;
   project_poles?: Record<string, string>;
   routing?: RoutingSettings;
   operation_poles?: Record<string, Record<string, Record<string, string>>>;
@@ -143,8 +148,8 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
     const endpoint = '/docs/' + collection + '/' + encodeURIComponent(id);
     return {
       id,
-      async set(data: Record<string, unknown>) {
-        await api(endpoint, { method: 'PUT', ...jsonRequest(data) });
+      async set(data: Record<string, unknown>, requireProjectType = false) {
+        await api(endpoint + (requireProjectType ? '?require_project_type=true' : ''), { method: 'PUT', ...jsonRequest(data) });
         await poll(true);
       },
       async delete() {
@@ -156,6 +161,7 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
 
   return {
     api, checkSession, saveFile, poll,
+    projectTypes: () => state?.project_types ?? [],
     projectPole: (id: string) => state?.project_poles?.[id],
     routing: () => state?.routing,
     operationPole(project: string, item: string, sector: string) {

@@ -28,7 +28,7 @@ function Route({ steps }: { steps: string[] }) {
 
 const tabs = [
   ['geral', 'Desenho geral'], ['comp', 'Componentes'], ['codigos', 'Lista de corte'],
-  ['processo', 'Gama operatória'], ['lojas', 'Lojas'],
+  ['processo', 'Gama operatória'], ['lojas', 'Projetos'],
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
@@ -130,7 +130,7 @@ export function ArticleDetail({ article, canWrite, onAction, onChange, onUnautho
       </>}
       {tab === 'codigos' && <CutList article={article} total={total} showRoute={() => setTab('processo')} />}
       {tab === 'processo' && <Process article={article} steps={steps} />}
-      {tab === 'lojas' && <div className="card empty"><h3>Ainda não está em nenhuma loja</h3></div>}
+      {tab === 'lojas' && <div className="card empty"><h3>Ainda não está em nenhum projeto</h3></div>}
     </section>
     {feedback && <div className="toast drawing-toast" role="status">{feedback}</div>}
     {removal && <ConfirmRemoval
