@@ -11,6 +11,10 @@ import logging
 import os
 import subprocess
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from email.message import EmailMessage
+from smtplib import SMTPException
+from threading import Barrier
 from uuid import uuid4
 
 from fastapi import Depends
@@ -26,7 +30,7 @@ from app.db.session import create_session_factory, transactional_session
 from app.main import create_app
 from app.modules.identity.csrf import CSRF_HEADER_NAME
 from app.modules.identity.dependencies import get_current_user
-from app.modules.identity.models import AuthSession, UserAccount
+from app.modules.identity.models import AuthSession, UserAccount, UserInvitation
 from app.modules.identity.password import PasswordService
 from app.modules.identity.rate_limit import LoginRateLimiter
 from app.modules.identity.security import digest_opaque_token
@@ -98,6 +102,7 @@ def auth_engine(auth_settings: Settings) -> Iterator[Engine]:
         # Clean test rows between test cases using least-privilege runtime role
         with engine.begin() as conn:
             conn.execute(delete(AuthSession))
+            conn.execute(delete(UserInvitation))
             conn.execute(delete(UserAccount))
         engine.dispose()
 
@@ -120,6 +125,7 @@ def _seed_user(
     display_name: str = "Operador Sintético",
     password: str = "frase-secreta-sintetica-famo-01",
     active: bool = True,
+    is_superadmin: bool = False,
 ) -> UserAccount:
     factory = create_session_factory(engine)
     pwd_svc = PasswordService(settings)
@@ -131,6 +137,7 @@ def _seed_user(
             password=password,
             password_service=pwd_svc,
             active=active,
+            is_superadmin=is_superadmin,
         )
 
 
@@ -1120,3 +1127,152 @@ def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_row
         for record in records[1:]:
             response = client.delete(base + "/docs/" + record["collection"] + "/" + record["id"], headers=admin)
             assert response.status_code == 204
+
+
+@pytest.fixture()
+def invitation_mailbox(monkeypatch: pytest.MonkeyPatch) -> list[EmailMessage]:
+    mailbox: list[EmailMessage] = []
+
+    class CaptureSMTP:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            assert (host, port) == ("mailpit", 1025)
+            assert timeout > 0
+
+        def send_message(self, message: EmailMessage) -> None:
+            mailbox.append(message)
+            if message["To"] == "falha@example.test":
+                raise SMTPException("synthetic SMTP failure")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("app.modules.identity.invitation_mail.smtplib.SMTP", CaptureSMTP)
+    return mailbox
+
+
+def _invitation_headers(client: TestClient) -> dict[str, str]:
+    return {CSRF_HEADER_NAME: _bootstrap_csrf(client), "Origin": "http://127.0.0.1:5173"}
+
+
+def _invitation_login(client: TestClient, username: str, password: str):
+    return client.post("/api/v1/auth/login", headers=_invitation_headers(client), json={
+        "username": username, "password": password,
+    })
+
+
+def _invitation_token(message: EmailMessage) -> str:
+    content = message.get_body(preferencelist=("plain",)).get_content()
+    link = next(line for line in content.splitlines() if line.startswith("http"))
+    base, token = link.split("/#convite=")
+    assert base == "http://127.0.0.1:5173"
+    return token
+
+
+def _accepted_payload(token: str, username: str, password: str) -> dict:
+    return {"token": token, "username": username, "display_name": "Conta convidada de teste",
+            "password": password, "password_confirmation": password}
+
+
+def test_invitation_admin_delivery_and_normal_account(
+    auth_engine: Engine, auth_settings: Settings, invitation_mailbox: list[EmailMessage],
+) -> None:
+    admin_password, new_password = uuid4().hex, uuid4().hex
+    _seed_user(auth_engine, auth_settings, username="admin.convite", password=admin_password, is_superadmin=True)
+    app = create_app(auth_settings.model_copy(update={"invite_mail_mode": "capture"}))
+    admin = TestClient(app)
+    invited = TestClient(app)
+    base = "/api/v1/admin/invitations"
+    accept = "/api/v1/auth/invitations/accept"
+    assert invited.get(base).status_code == 401
+    assert _invitation_login(admin, "admin.convite", admin_password).status_code == 200
+    assert admin.post(base, json={"email": "novo@example.test"}).status_code == 403
+    response = admin.post(base, headers=_invitation_headers(admin), json={"email": "Novo@Example.Test"})
+    assert response.status_code == 201
+    result = response.json()
+    assert result["email"] == "novo@example.test" and result["delivery"] == "sent"
+    token = _invitation_token(invitation_mailbox[0])
+    assert token not in response.text and "token_digest" not in response.text
+    with create_session_factory(auth_engine)() as db:
+        record = db.scalar(select(UserInvitation))
+        assert record.token_digest == digest_opaque_token(token)
+        assert record.expires_at - record.issued_at == timedelta(hours=24)
+    assert admin.post(base, headers=_invitation_headers(admin), json={"email": "novo@example.test"}).status_code == 409
+    assert len(invitation_mailbox) == 1
+    assert invited.get(accept).status_code == 405
+    payload = _accepted_payload(token, "novo.convite", new_password)
+    assert invited.post(accept, json=payload).status_code == 403
+    headers = _invitation_headers(invited)
+    assert invited.post(accept, headers=headers, json=payload | {"password_confirmation": "diferente"}).status_code == 422
+    assert invited.post(accept, headers=headers, json=payload | {"password": "curta", "password_confirmation": "curta"}).status_code == 422
+    assert invited.post(accept, headers=headers, json=payload | {"username": "admin.convite"}).status_code == 409
+    assert invited.post(accept, headers=headers, json=payload).json() == {"username": "novo.convite"}
+    assert invited.post(accept, headers=headers, json=payload).status_code == 410
+    assert admin.get(base).json()[0]["status"] == "accepted"
+    for action in ("revoke", "resend"):
+        assert admin.post(f"{base}/{result['id']}/{action}", headers=_invitation_headers(admin)).status_code == 409
+    assert _invitation_login(admin, "admin.convite", admin_password).json()["is_superadmin"] is True
+
+    session = _invitation_login(invited, "novo.convite", new_password)
+    assert session.status_code == 200
+    assert session.json()["is_superadmin"] is False
+    assert invited.get("/api/v1/admin/users").status_code == 403
+    assert invited.get(base).status_code == 403
+    assert invited.post(base, headers=_invitation_headers(invited), json={"email": "outra@example.test"}).status_code == 403
+
+
+def test_invitation_expiry_revoke_resend_and_smtp_failure(
+    auth_engine: Engine, auth_settings: Settings, invitation_mailbox: list[EmailMessage],
+) -> None:
+    password = uuid4().hex
+    _seed_user(auth_engine, auth_settings, username="admin.convite", password=password, is_superadmin=True)
+    app = create_app(auth_settings.model_copy(update={"invite_mail_mode": "capture"}))
+    admin, invited = TestClient(app), TestClient(app)
+    assert _invitation_login(admin, "admin.convite", password).status_code == 200
+    headers = _invitation_headers(admin)
+    base = "/api/v1/admin/invitations"
+    accept = "/api/v1/auth/invitations/accept"
+    invited_headers = _invitation_headers(invited)
+    issued = admin.post(base, headers=headers, json={"email": "rotacao@example.test"}).json()
+    path = f"{base}/{issued['id']}"
+    old_token = _invitation_token(invitation_mailbox[-1])
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        db.scalar(select(UserInvitation)).expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    assert admin.get(base).json()[0]["status"] == "expired"
+    assert invited.post(accept, headers=invited_headers, json=_accepted_payload(old_token, "novo.teste", password)).status_code == 410
+    assert admin.post(path + "/resend", headers=headers).json()["status"] == "pending"
+    resend_token = _invitation_token(invitation_mailbox[-1])
+    assert resend_token != old_token
+    assert invited.post(accept, headers=invited_headers, json=_accepted_payload(old_token, "novo.teste", password)).status_code == 410
+    assert admin.post(path + "/revoke", headers=headers).json()["status"] == "revoked"
+    assert invited.post(accept, headers=invited_headers, json=_accepted_payload(resend_token, "novo.teste", password)).status_code == 410
+
+    failure = admin.post(base, headers=headers, json={"email": "falha@example.test"})
+    assert failure.status_code == 201 and failure.json()["delivery"] == "failed"
+    assert next(row for row in admin.get(base).json() if row["email"] == "falha@example.test")["delivery"] == "failed"
+    assert _invitation_token(invitation_mailbox[-1]) not in failure.text
+
+
+def test_invitation_has_one_winner_with_concurrent_acceptance(
+    auth_engine: Engine, auth_settings: Settings, invitation_mailbox: list[EmailMessage],
+) -> None:
+    password = uuid4().hex
+    _seed_user(auth_engine, auth_settings, username="admin.concorrencia", password=password, is_superadmin=True)
+    app = create_app(auth_settings.model_copy(update={"invite_mail_mode": "capture"}))
+    admin = TestClient(app)
+    assert _invitation_login(admin, "admin.concorrencia", password).status_code == 200
+    assert admin.post("/api/v1/admin/invitations", headers=_invitation_headers(admin),
+                      json={"email": "concorrencia@example.test"}).status_code == 201
+    token = _invitation_token(invitation_mailbox[0])
+    start = Barrier(2)
+
+    def accept(username: str) -> int:
+        with TestClient(app) as client:
+            headers = _invitation_headers(client)
+            start.wait(timeout=10)
+            return client.post("/api/v1/auth/invitations/accept", headers=headers,
+                               json=_accepted_payload(token, username, password)).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(accept, ("concorrente.a", "concorrente.b"))) == [200, 410]
+    with create_session_factory(auth_engine)() as db:
+        assert len(list(db.scalars(select(UserAccount).where(UserAccount.username.like("concorrente.%"))))) == 1

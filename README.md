@@ -87,6 +87,7 @@ Conforme **D02** e **D08**, toda a stack de desenvolvimento corre em containers 
 | `migrate` | `famo-backend:0.1.0-runtime` | `famo_db_net` (interna) | **Nenhuma** | Serviço one-shot (`alembic upgrade head`) com role `famo_migrator`; termina com código `0` |
 | `backend` | `famo-backend:0.1.0-runtime` (não-root `famo`) | `famo_app_net`, `famo_db_net` | **Nenhuma** | FastAPI + Uvicorn `--reload` (dev), role `famo_app` sem DDL, `DB_REQUIRED=true`, healthcheck `/health` |
 | `frontend` | `famo-frontend:0.1.0-dev` (não-root `node`) | `famo_app_net` | **`127.0.0.1:5173`** | React + Vite HMR, proxy same-origin `/api/system` → `http://backend:8000` |
+| `mailpit` | Mailpit | `famo_app_net` | **`127.0.0.1:8025`** | Caixa de captura local dos convites. A porta SMTP não é publicada. |
 
 - **Redes dedicadas:** `famo_app_net` (`frontend` ↔ `backend`) e `famo_db_net` (`internal: true`, `db` ↔ `migrate` ↔ `backend`; o frontend não tem acesso direto ao PostgreSQL).
 - **Volumes dedicados:** `famo_pgdata` (`/var/lib/postgresql/data`), `famo_documents` (`/var/lib/famo/documents`, propriedade `famo:famo` para futuras tarefas de anexos/documentos) e `famo_frontend_node_modules` (`/app/node_modules`, evitando `node_modules/` no WSL).
@@ -179,7 +180,7 @@ O processo centralizado de qualidade corre sequencialmente em containers Docker 
 - **Pré-requisitos:** Bash, Docker Engine, Docker Compose, Git e Python 3 com `PyYAML` (sem instalar Python de projeto nem Node.js no anfitrião).
 - **Etapas executadas no modo completo:**
   1. **Validação do repositório (`~0s`):** ficheiros essenciais, ausência de `node_modules`/`.venv` no anfitrião, `git diff --check` / `--cached --check`, regras `.gitignore`, ausência de ficheiros proibidos no índice/Git (preservando `.env.example` e `fixtures/synthetic/`), pesquisa defensiva de padrões conhecidos de segredos sem imprimir conteúdos e validação estrutural de [`.github/workflows/ci.yml`](.github/workflows/ci.yml). *(A pesquisa por padrões é uma defesa base e não substitui revisão nem garantia absoluta.)*
-  2. **Validação Docker Compose (`~2s`):** verificação fail-fast sem `.env`, validação `docker compose config -q` com credenciais sintéticas temporárias (sem imprimir segredos) e verificação estrutural dos serviços, isolamento de portas (`127.0.0.1` apenas no `frontend`), rede interna `famo_db_net` e condições `depends_on`.
+  2. **Validação Docker Compose (`~2s`):** verificação fail-fast sem `.env`, validação `docker compose config -q` com credenciais sintéticas temporárias (sem imprimir segredos) e verificação estrutural dos serviços, da publicação do frontend em `127.0.0.1`, da rede interna `famo_db_net` e das condições `depends_on`.
   3. **Backend CI (`~56s` em cache):** `pip check` e suite `pytest` completa contra uma instância PostgreSQL 16 descartável (rede `--internal`, volume descartável dedicado, credenciais sintéticas efémeras e zero portas publicadas), com validação JUnit que falha imediatamente caso algum teste obrigatório de integração PostgreSQL seja `skipped` ou haja skips inesperados.
   4. **Frontend CI (`~40s` em cache):** `npm ls --depth=0`, `npm run typecheck`, `npm run lint`, `npm run test` (Vitest com `--pool=threads --no-file-parallelism --maxWorkers=1` para estabilidade em HDD) e `npm run build` (bundle de produção em `tmpfs` `/app/dist`).
 - **Estratégia de builds e cache:** cada etapa verifica o hash SHA-256 dos ficheiros de dependências (`Dockerfile` + lockfiles) contra a etiqueta `famo.ci.deps_sha256` da imagem local (`famo-backend:0.1.0-dev` / `famo-frontend:0.1.0-dev`). Quando apenas o código fonte muda, as imagens são reutilizadas instantaneamente e o código atual do workspace é montado em modo read-only; quando um `Dockerfile` ou lockfile muda, o script reconstrói automaticamente a imagem com cache BuildKit (executando `pip install` ou `npm ci` sem `--legacy-peer-deps`).
@@ -222,6 +223,16 @@ A fundação backend de autenticação reside no módulo `backend/app/modules/id
   # Executar de forma interativa (solicita palavra-passe via getpass, nunca na linha de comandos)
   docker compose exec -it backend python -m app.cli create-user
   ```
+
+### 8. Administração e convites (`FAM-014`)
+
+Em desenvolvimento, o Compose serve a aplicação em `http://127.0.0.1:5173` e a caixa Mailpit em `http://127.0.0.1:8025`. O SMTP de captura é interno e as mensagens ficam na caixa local. Com uma conta superadmin, abra **Administração**, envie um convite a um endereço sintético (por exemplo, no domínio `example.test`) e abra a ligação na caixa Mailpit num perfil sem sessão.
+
+A pessoa convidada escolhe um nome de utilizador disponível e define a sua palavra-passe. A ligação é válida por 24 horas. Só o envio do formulário consome o convite e cria uma conta de perfil normal. Reenviar invalida a ligação anterior. Um endereço já registado nos convites usa a ação **Reenviar**, enquanto um convite aceite fica encerrado.
+
+Para testar falhas no WSL, pare apenas a caixa com `docker compose -p famo stop mailpit` e envie um convite sintético. Confirme **Falha de envio**, volte a iniciar a caixa com `docker compose -p famo start mailpit` e use **Reenviar**. A lista de convites regista a aceitação pelo SMTP, sem confirmação de entrega pelo destinatário.
+
+Na validação real, configure `SMTP_PASSWORD` no ficheiro privado `/opt/famo-production/compose.env` do VPS, com permissões `600`. Em `compose.production.yaml`, passe esta variável ao ambiente do serviço `backend`, juntamente com `INVITE_MAIL_MODE=smtp`, `INVITE_PUBLIC_URL=https://projects.famo.live`, `SMTP_HOST=smtp.hostinger.com`, `SMTP_PORT=465` e `SMTP_USERNAME=convites@famo.live`. A ligação usa TLS implícito e o remetente é **FAMO — Gestão de Projetos** <convites@famo.live>. Mantenha a origem pública na configuração CSRF da instalação.
 
 ### Detalhes técnicos das camadas (referência)
 

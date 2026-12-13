@@ -73,6 +73,7 @@ def _build_me_response(auth_session: AuthSession) -> AuthMeResponse:
     user = auth_session.user
     return AuthMeResponse(
         can_write_articles=user.is_superadmin,
+        is_superadmin=user.is_superadmin,
         user=AuthenticatedUserResponse(
             id=user.id,
             username=user.username,

@@ -106,6 +106,12 @@ services:
       AUTH_RATE_LIMIT_WINDOW_SECONDS: ${AUTH_RATE_LIMIT_WINDOW_SECONDS:-300}
       AUTH_RATE_LIMIT_ACCOUNT_ATTEMPTS: ${AUTH_RATE_LIMIT_ACCOUNT_ATTEMPTS:-5}
       AUTH_RATE_LIMIT_IP_ATTEMPTS: ${AUTH_RATE_LIMIT_IP_ATTEMPTS:-20}
+      INVITE_MAIL_MODE: ${INVITE_MAIL_MODE:-capture}
+      INVITE_PUBLIC_URL: ${INVITE_PUBLIC_URL:-http://127.0.0.1:5173}
+      SMTP_HOST: ${SMTP_HOST:-smtp.hostinger.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USERNAME: ${SMTP_USERNAME:-convites@famo.live}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       DOCUMENT_STORAGE_PATH: ${DOCUMENT_STORAGE_PATH:-/var/lib/famo/documents}
     volumes:
       - ./backend/app:/app/app
@@ -179,6 +185,15 @@ services:
       timeout: 5s
       retries: 6
       start_period: 15s
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707
+    environment:
+      MP_MAX_MESSAGES: "100"
+    ports:
+      - "127.0.0.1:${MAILPIT_WEB_PORT:-8025}:8025"
+    networks:
+      - famo_app_net
 
 networks:
   famo_app_net:

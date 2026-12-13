@@ -2,7 +2,9 @@ import { type FormEvent, useState } from 'react';
 
 import { ApiError, type Identity, login } from './api';
 
-export function Login({ onLogin }: { onLogin: (identity: Identity) => void }) {
+export function Login({ onLogin, defaultUsername }: {
+  onLogin: (identity: Identity) => void; defaultUsername?: string;
+}) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -31,9 +33,10 @@ export function Login({ onLogin }: { onLogin: (identity: Identity) => void }) {
   return <div className="famo-login">
     <main>
       <h1>Gestão de Projetos da FAMO</h1>
+      {defaultUsername && <p role="status">Conta criada. Inicie sessão para continuar.</p>}
       <p role="alert">{message}</p>
       <form method="post" onSubmit={(event) => void submit(event)}>
-        <label>Utilizador<input name="username" autoComplete="username" maxLength={64} required /></label>
+        <label>Utilizador<input name="username" autoComplete="username" maxLength={64} defaultValue={defaultUsername} required /></label>
         <label>Palavra-passe<input name="password" type="password" autoComplete="current-password" maxLength={1024} required /></label>
         <button disabled={busy} type="submit">Iniciar sessão</button>
       </form>

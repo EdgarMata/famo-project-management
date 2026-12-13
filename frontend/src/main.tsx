@@ -22,8 +22,15 @@ if (!rootElement) {
   throw new Error('Elemento #root não encontrado no documento HTML.');
 }
 
+const invitationToken = window.location.hash.startsWith('#convite=')
+  ? window.location.hash.slice('#convite='.length)
+  : undefined;
+if (invitationToken !== undefined) {
+  window.history.replaceState(null, '', '/login');
+}
+
 createRoot(rootElement).render(
   <StrictMode>
-    <CatalogueApp Workspace={LacosteWorkspace} />
+    <CatalogueApp Workspace={LacosteWorkspace} invitationToken={invitationToken} />
   </StrictMode>,
 );

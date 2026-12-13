@@ -16,11 +16,12 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   const user = userEvent.setup();
   render(<LacosteWorkspace
-    identity={{ can_write_articles: false, user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' } }}
+    identity={{ can_write_articles: false, is_superadmin: false, user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' } }}
     onLogout={vi.fn()}
   />);
 
   const toggle = screen.getByRole('button', { name: 'Expandir navegação' });
+  expect(screen.queryByRole('button', { name: 'Administração' })).not.toBeInTheDocument();
   const navigations = screen.getAllByRole('navigation', { name: 'Navegação principal' }).map(nav => within(nav));
   const modules = ['Lojas', 'Fabrico', 'Biblioteca de artigos', 'Produção'];
   for (const navigation of navigations) {
@@ -56,7 +57,7 @@ it('closes the mobile menu after choosing a module and restores focus', async ()
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   const user = userEvent.setup();
   render(<LacosteWorkspace
-    identity={{ can_write_articles: false, user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' } }}
+    identity={{ can_write_articles: false, is_superadmin: false, user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' } }}
     onLogout={vi.fn()}
   />);
   const opener = screen.getByRole('button', { name: 'Abrir navegação' });
@@ -73,6 +74,7 @@ it('closes the mobile menu after choosing a module and restores focus', async ()
   expect(opener).toHaveAttribute('aria-expanded', 'true');
   const menu = within(screen.getByRole('dialog', { name: 'Menu de navegação' }));
   expect(menu.getByRole('button', { name: 'Dados' })).toHaveAttribute('aria-disabled', 'true');
+  expect(menu.queryByRole('button', { name: 'Administração' })).not.toBeInTheDocument();
   expect(menu.getByRole('button', { name: 'Terminar sessão' })).toBeVisible();
   await user.click(menu.getByRole('link', { name: 'Biblioteca de artigos' }));
   expect(await screen.findByRole('heading', { name: 'Biblioteca de artigos' })).toBeVisible();

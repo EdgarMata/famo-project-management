@@ -7,6 +7,7 @@ import { ArticleDetail } from './ArticleDetail';
 import { type ArticleAction, ArticleForm, DeleteArticle } from './ArticleDialog';
 import { Thumbnail } from './Drawings';
 import { Login } from './Login';
+import { InvitationAcceptance } from './InvitationAcceptance';
 
 const routes = [
   { id: 'lojas', label: 'Lojas', mobile: 'Lojas', path: 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6' },
@@ -188,13 +189,17 @@ function Catalogue({ canWrite, onLogout }: { canWrite: boolean; onLogout: () => 
   </>;
 }
 
-export function CatalogueApp({ Workspace }: {
+export function CatalogueApp({ Workspace, invitationToken }: {
   Workspace?: ComponentType<{ identity: Identity; onLogout: () => void }>;
+  invitationToken?: string;
 } = {}) {
   const [identity, setIdentity] = useState<Identity | null | undefined>();
   const [failed, setFailed] = useState(false);
+  const [acceptedUsername, setAcceptedUsername] = useState('');
+  const [pendingInvite, setPendingInvite] = useState(invitationToken);
 
   useEffect(() => {
+    if (invitationToken) return;
     const controller = new AbortController();
     void whoAmI(controller.signal).then(setIdentity).catch((error: unknown) => {
       if (controller.signal.aborted) return;
@@ -202,10 +207,11 @@ export function CatalogueApp({ Workspace }: {
       else setFailed(true);
     });
     return () => controller.abort();
-  }, []);
+  }, [invitationToken]);
 
   function signedIn(session: Identity) {
     window.history.replaceState(null, '', '/' + window.location.search + (window.location.hash || (Workspace ? '#lojas' : '#biblioteca')));
+    setAcceptedUsername('');
     setIdentity(session);
   }
 
@@ -214,11 +220,19 @@ export function CatalogueApp({ Workspace }: {
     setIdentity(null);
   }, []);
 
+  if (pendingInvite) {
+    return <InvitationAcceptance token={pendingInvite} onAccepted={(username) => {
+      window.history.replaceState(null, '', '/login');
+      setAcceptedUsername(username);
+      setPendingInvite(undefined);
+      setIdentity(null);
+    }} />;
+  }
   if (failed) return <main className="empty"><p role="alert">Não foi possível verificar a sessão.</p>
     <button className="btn" onClick={() => window.location.reload()}>Tentar novamente</button></main>;
   if (identity === undefined) return <main className="empty">A carregar dados…</main>;
   return identity
     ? Workspace ? <Workspace identity={identity} onLogout={signedOut} />
       : <Catalogue canWrite={identity.can_write_articles} onLogout={signedOut} />
-    : <Login onLogin={signedIn} />;
+    : <Login onLogin={signedIn} defaultUsername={acceptedUsername} />;
 }
