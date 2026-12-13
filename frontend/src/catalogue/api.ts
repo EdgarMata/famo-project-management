@@ -2,7 +2,21 @@ const api = '/api/v1';
 
 export interface Identity {
   can_write_articles: boolean;
+  is_superadmin: boolean;
   user: { id: string; username: string; display_name: string };
+}
+
+export type AdminUser = Identity['user'] & {
+  active: boolean;
+  is_superadmin: boolean;
+};
+
+export interface Invitation {
+  id: string;
+  email: string;
+  status: 'pending' | 'expired' | 'revoked' | 'accepted';
+  delivery: 'pending' | 'sent' | 'failed';
+  expires_at: string;
 }
 
 export interface Drawing {
@@ -69,15 +83,19 @@ export interface Article extends ArticleFields {
 export class ApiError extends Error {
   status: number;
 
-  constructor(status: number) {
-    super('Falha no pedido');
+  constructor(status: number, message?: string) {
+    super(message ?? 'Falha no pedido');
     this.status = status;
   }
 }
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(api + path, { ...init, credentials: 'same-origin', cache: 'no-store' });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    const body = await response.json().catch(() => undefined);
+    const message = body?.error?.message;
+    throw new ApiError(response.status, typeof message === 'string' ? message : undefined);
+  }
   return response;
 }
 
@@ -104,6 +122,19 @@ export async function login(username: string, password: string): Promise<Identit
   return (await mutate('/auth/login', 'POST', { username, password })).json();
 }
 export const logout = () => mutate('/auth/logout', 'POST');
+export const listAdminUsers = (signal: AbortSignal) => readJson<AdminUser[]>('/admin/users', signal);
+export const listInvitations = (signal: AbortSignal) => readJson<Invitation[]>('/admin/invitations', signal);
+export async function inviteUser(email: string): Promise<Invitation> {
+  return (await mutate('/admin/invitations', 'POST', { email })).json();
+}
+export async function changeInvitation(id: string, action: 'resend' | 'revoke'): Promise<Invitation> {
+  return (await mutate(`/admin/invitations/${encodeURIComponent(id)}/${action}`, 'POST')).json();
+}
+export async function acceptInvitation(payload: {
+  token: string; username: string; display_name: string; password: string; password_confirmation: string;
+}): Promise<{ username: string }> {
+  return (await mutate('/auth/invitations/accept', 'POST', payload)).json();
+}
 export const listArticles = (signal: AbortSignal) => readJson<ArticleCard[]>('/articles', signal);
 export const readArticle = (id: string, signal: AbortSignal) =>
   readJson<Article>('/articles/' + encodeURIComponent(id), signal);

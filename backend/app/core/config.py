@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -72,6 +73,13 @@ class Settings(BaseSettings):
     auth_rate_limit_account_attempts: int = Field(default=5, ge=1, le=100)
     auth_rate_limit_ip_attempts: int = Field(default=20, ge=1, le=500)
 
+    invite_mail_mode: Literal["disabled", "capture", "smtp"] = "disabled"
+    invite_public_url: str | None = None
+    smtp_host: str = "smtp.hostinger.com"
+    smtp_port: int = Field(default=465, ge=1, le=65535)
+    smtp_username: str = "convites@famo.live"
+    smtp_password: SecretStr | None = None
+
     @field_validator("app_env", mode="before")
     @classmethod
     def _normalize_app_env(cls, value: object) -> object:
@@ -134,6 +142,22 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_invariants(self) -> "Settings":
+        if self.invite_public_url is not None:
+            url = urlsplit(self.invite_public_url)
+            schemes = {"https"} if self.app_env in {"staging", "production"} else {"http", "https"}
+            if (url.scheme not in schemes or not url.hostname or url.username is not None
+                    or url.path not in ("", "/") or url.query or url.fragment):
+                raise ValueError("INVITE_PUBLIC_URL deve ser uma origem pública válida.")
+        if self.invite_mail_mode == "capture" and self.app_env not in {"development", "test"}:
+            raise ValueError("A captura SMTP só pode ser usada em desenvolvimento ou teste.")
+        if self.invite_mail_mode == "smtp" and (
+            self.smtp_host != "smtp.hostinger.com" or self.smtp_port != 465
+            or not self.smtp_username or self.smtp_username.rpartition("@")[2].lower() != "famo.live"
+            or not self.smtp_username.rpartition("@")[0]
+            or any(ch.isspace() for ch in self.smtp_username)
+            or not self.smtp_password or not self.smtp_password.get_secret_value()
+        ):
+            raise ValueError("Configure uma caixa famo.live autenticada para SMTP Hostinger na porta 465.")
         if self.app_env == "production" and self.app_debug:
             raise ValueError(
                 "O modo debug (APP_DEBUG) não pode estar ativo em ambiente de produção."
@@ -172,6 +196,14 @@ class Settings(BaseSettings):
                 "POSTGRES_DB, POSTGRES_USER e POSTGRES_PASSWORD em conjunto."
             )
         return self
+
+    @property
+    def invitation_origin(self) -> str:
+        if self.invite_public_url:
+            return self.invite_public_url.rstrip("/")
+        if self.app_env in {"production", "staging"}:
+            return "https://projects.famo.live"
+        return "http://127.0.0.1:5173"
 
     @property
     def is_auth_cookie_secure(self) -> bool:

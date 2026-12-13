@@ -95,3 +95,8 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
 .lacoste-backup label { display: block; margin: 16px 0; }
 .lacoste-backup label[hidden] { display: none; }
 .lacoste-backup-note { font-size: 13px; margin-bottom: 0; }
+.admin-dialog { width: min(840px, calc(100vw - 24px)); }
+.admin-dialog section { margin-top: 20px; }
+.admin-invite-form label { margin: 8px 0; }
+.admin-dialog th, .admin-dialog td { overflow-wrap: anywhere; }
+.admin-delivery-failed { color: var(--bad); font-weight: 600; }

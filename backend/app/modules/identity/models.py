@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
     String,
@@ -95,3 +96,23 @@ class AuthSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     user: Mapped[UserAccount] = relationship(back_populates="sessions")
+
+
+class UserInvitation(Base):
+    """Current invitation for a normalized email address."""
+
+    __tablename__ = "user_invitation"
+    __table_args__ = (
+        CheckConstraint("length(token_digest) = 64", name="invite_digest_len"),
+        CheckConstraint("delivery IN ('pending', 'sent', 'failed')", name="invite_delivery_known"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("user_account.id", ondelete="RESTRICT"))
+    delivery: Mapped[str] = mapped_column(String(8))

@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 
 import { logout, type Identity } from '../catalogue/api';
 import { DrawingViewer } from '../catalogue/Drawings';
+import { AdminDialog } from './AdminDialog';
 import { BackupDialog } from './BackupDialog';
 import { renderMarkup } from './markup';
 import { createPlatform, fileUrl, type Platform } from './platform';
@@ -40,10 +41,18 @@ function SidebarIcon({ expanded }: { expanded: boolean }) {
   </svg>;
 }
 
-function SidebarActions({ canWrite, loggingOut, openData, endSession }: {
-  canWrite: boolean; loggingOut: boolean; openData: () => void; endSession: () => void;
+function SidebarActions({ canWrite, loggingOut, openAdmin, openData, endSession }: {
+  canWrite: boolean; loggingOut: boolean; openAdmin?: () => void; openData: () => void; endSession: () => void;
 }) {
   return <div className="sidebar-actions" role="group" aria-label="Ações da aplicação">
+    {openAdmin && <button className="sidebar-action" type="button" aria-label="Administração" onClick={openAdmin}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z" />
+        <path d="m9 12 2 2 4-4" />
+      </svg>
+      <span className="module-label" aria-hidden="true">Administração</span>
+    </button>}
     <button className="sidebar-action" type="button" aria-label="Dados" aria-disabled={!canWrite}
       onClick={canWrite ? openData : undefined}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -78,6 +87,7 @@ export function LacosteWorkspace({ identity, onLogout }: { identity: Identity; o
   const mobileMenu = useRef<HTMLDialogElement>(null);
   const platformRef = useRef<Platform | null>(null);
   const [backupPlatform, setBackupPlatform] = useState<Platform | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   useEffect(() => {
     const platform = createPlatform(identity, onLogout);
@@ -149,6 +159,7 @@ export function LacosteWorkspace({ identity, onLogout }: { identity: Identity; o
           <ModuleLinks activeModule={activeModule} />
         </nav>
         <SidebarActions canWrite={identity.can_write_articles} loggingOut={loggingOut}
+          openAdmin={identity.is_superadmin ? () => setAdminOpen(true) : undefined}
           openData={openData} endSession={() => void endSession()} />
       </aside>
       <header className="top"><div className="top-in">
@@ -191,11 +202,13 @@ export function LacosteWorkspace({ identity, onLogout }: { identity: Identity; o
           <ModuleLinks activeModule={activeModule} onSelect={closeMobileMenu} />
         </nav>
         <SidebarActions canWrite={identity.can_write_articles} loggingOut={loggingOut}
+          openAdmin={identity.is_superadmin ? () => { closeMobileMenu(); setAdminOpen(true); } : undefined}
           openData={() => { closeMobileMenu(); openData(); }}
           endSession={() => { closeMobileMenu(); void endSession(); }} />
       </div>
     </dialog>
     {backupPlatform && <BackupDialog platform={backupPlatform} close={() => setBackupPlatform(null)} />}
+    {identity.is_superadmin && adminOpen && <AdminDialog close={() => setAdminOpen(false)} />}
     <div id="modal-root" />
     <div id="viewer-root" />
     <div id="drawing-overlay">
