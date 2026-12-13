@@ -5,6 +5,9 @@
  * and React owns the workspace, view mounting and document viewer.
  */
 import type { Selection } from '../catalogue/Drawings';
+import { cutListUrl } from '../catalogue/api';
+import { applyRouting, associateCnc, materialLabels as TIPO_LBL, materialType as tipoMaterial, mergeCutRows, pieceSteps } from './routingRules';
+import type { MarkSelection } from './MarkActions';
 import type { Platform } from './platform';
 import { fileUrl } from './platform';
 import { putMarkup } from './markup';
@@ -21,13 +24,15 @@ export type WorkspaceModule = 'lojas' | 'fabrico' | 'biblioteca' | 'producao';
 interface WorkflowOptions {
   platform: Platform;
   canWrite: boolean;
+  actions?: string[];
   myId: string;
   showModule: (module: WorkspaceModule) => void;
   showContent: (html: string) => void;
   showViewer: (viewer: WorkspaceViewer) => void;
+  showMarks: (selection: MarkSelection) => void;
 }
 
-export function mountWorkflows({ platform, canWrite, myId, showModule, showContent, showViewer }: WorkflowOptions) {
+export function mountWorkflows({ platform, canWrite, actions, myId, showModule, showContent, showViewer, showMarks }: WorkflowOptions) {
   const scope = new AbortController();
   const timers = new Set<number>();
   const listen = (target: EventTarget, name: string, handler: EventListener) =>
@@ -93,11 +98,12 @@ const orlas = r => ["c1","c2","l1","l2"].map(k => r[k] ? `${k.toUpperCase()}:${r
 
 // Ordem da fábrica (cobre as 3 sequências): melamina = corte›orlagem›furação›montagem›embalagem;
 // folha = corte›folha›esquadrejadora›orlagem›furação›marcenaria›polimento›montagem›embalagem; MDF/Valchromat = corte›furação›marcenaria›polimento›montagem›embalagem
-const SETORES = [["corte","Corte","COR"],["folha","Folha","FOL"],["esquadrejadora","Esquadrejadora","ESQ"],["orlagem","Orlagem","ORL"],["maquinacao","Maquinação / furação","MAQ"],["marcenaria","Marcenaria","MAR"],["polimento","Polimento","POL"],["montagem","Montagem","MON"],["embalagem","Embalagem","EMB"]].map(([k,t,a])=>({k,t,a}));
+let SETORES = [["corte","Corte","COR"],["folha","Folha","FOL"],["esquadrejadora","Esquadrejadora","ESQ"],["orlagem","Orlagem","ORL"],["maquinacao","Maquinação / furação","MAQ"],["marcenaria","Marcenaria","MAR"],["polimento","Polimento","POL"],["montagem","Montagem","MON"],["embalagem","Embalagem","EMB"]].map(([k,t,a])=>({k,t,a}));
 const setorT = k => (SETORES.find(x=>x.k===k)||{t:k}).t;
 const rid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
 const pickId = (lojaId, itemUid, setor) => `${lojaId}~${itemUid}~${setor}`;
-const sortSet = arr => SETORES.map(x=>x.k).filter(k => (arr||[]).includes(k));
+const sortSet = arr => [...SETORES.map(step => step.k).filter(key => (arr || []).includes(key)),
+  ...new Set((arr || []).filter(key => !SETORES.some(step => step.k === key)))];
 function compsOf(a){
   const out = (a.codigos||[]).map((r,i) => ({uid: r.uid || ("r"+i), nome: [r.peca, r.obs].filter(Boolean).join(" · ") || ("Linha "+(i+1)), qtd: num(r.qtd)||1, processo: r.processo||[]}));
   if ((a.processoArtigo||[]).length) out.push({uid:"__art", nome:"Artigo completo (conjunto)", qtd:1, processo:a.processoArtigo, conjunto:true});
@@ -134,36 +140,14 @@ function faseHtml(st){
   return st.done ? `<span class="pill p-prod">Em ${esc(setorT(st.fase))}</span>` : `<span class="pill p-prep">Por iniciar · ${esc(setorT(st.fase))}</span>`;
 }
 const progHtml = p => `<span class="progw"><span class="prog"><i style="width:${Math.round(p*100)}%"></i></span>${Math.round(p*100)}%</span>`;
-function rotaHtml(arr){ const r = sortSet(arr); return r.length ? `<span class="route">${r.map(k=>`<span class="st" title="${esc(setorT(k))}">${SETORES.find(x=>x.k===k).a}</span>`).join('<span class="ar">›</span>')}</span>` : `<span class="muted">—</span>`; }
-// ---- regras automáticas de processo ----
-function tipoMaterial(r){
-  const t = [r.placa, r.grupo].join(" ").toLowerCase();
-  if (/ferragem/.test(t) || (!r.cc && !r.cf && !r.lc && !r.lf)) return "ferragem";
-  if (/melamina|mel_/.test(t)) return "melamina";
-  if (/freixo|folha|folhead/.test(t)) return "folha";
-  return "mdf";
-}
-const TIPO_LBL = {melamina:"Melamina", folha:"Folha", mdf:"MDF / Valchromat", ferragem:"Ferragem"};
-function processoAuto(r){
-  const tipo = tipoMaterial(r);
-  if (tipo === "ferragem") return [];
-  const out = new Set(["corte"]);
-  if (["c1","c2","l1","l2"].some(k => /x/i.test(r[k] || ""))) out.add("orlagem");
-  if (/x/i.test(r.cnc || "")) out.add("maquinacao");
-  if (tipo === "folha"){ out.add("folha"); out.add("esquadrejadora"); }
-  if (tipo !== "melamina"){ out.add("marcenaria"); out.add("polimento"); }
-  return sortSet([...out]);
-}
-function processoArtigoAuto(a){
-  const n = (a.codigos||[]).filter(r => tipoMaterial(r) !== "ferragem").reduce((s,r) => s + (num(r.qtd) || 1), 0);
-  return n > 1 ? ["montagem","embalagem"] : ["embalagem"];   // montagem só quando há conjunto de peças
-}
-function aplicarRegras(a, soVazios){
-  const c = clean(a); c.id = a.id; let n = 0;
-  (c.codigos||[]).forEach(r => { if (soVazios && (r.processo||[]).length) return; r.processo = processoAuto(r); n++; });
-  if (!soVazios || !(c.processoArtigo||[]).length) c.processoArtigo = processoArtigoAuto(c);
-  return {art: c, n};
-}
+function rotaHtml(arr){ const r = sortSet(arr); return r.length ? `<span class="route">${r.map(k=>`<span class="st" title="${esc(setorT(k))}">${esc(SETORES.find(x=>x.k===k)?.a || k)}</span>`).join('<span class="ar">›</span>')}</span>` : `<span class="muted">—</span>`; }
+// Automatic and CNC flows use the configuration delivered in the workspace snapshot.
+const processoAuto = r => platform.routing() ? pieceSteps(platform.routing(), r) : [];
+const aplicarRegras = (article, onlyEmpty) => applyRouting(platform.routing(), article, onlyEmpty);
+const manualSteps = (target, key, steps) => {
+  target[key] = steps; target.gamaManual = true; delete target.gamaId;
+};
+
 function placasModal(){
   const map = new Map();
   for (const a of Object.values(S.artigos)) for (const r of (a.codigos||[])){
@@ -182,49 +166,49 @@ function placasModal(){
   </div>`, "wide");
   $("#pl-copy", m).onclick = () => copyText(["Tipo de placa\tMaterial\tPeças\tArtigos\tReferências", ...rows.map(e => [e.placa, e.tipo, e.pecas, e.refs.size, [...e.refs].join(", ")].join("\t"))].join("\n"));
 }
-async function regrasModal(){
-  const arts = Object.values(S.artigos);
-  const calc = (soVazios) => {
-    const cont = {}; SETORES.forEach(x => cont[x.k] = 0); let pecas = 0, artsN = 0; const tipos = {};
-    for (const a of arts){
-      const {art, n} = aplicarRegras(a, soVazios); if (!n && soVazios && (a.processoArtigo||[]).length) continue;
-      artsN++;
-      (art.codigos||[]).forEach(r => { tipos[tipoMaterial(r)] = (tipos[tipoMaterial(r)]||0) + 1; if ((r.processo||[]).length) pecas++; r.processo.forEach(k => cont[k]++); });
-      (art.processoArtigo||[]).forEach(k => cont[k]++);
-    }
-    return {cont, pecas, artsN, tipos};
-  };
-  const comProc = arts.filter(a => (a.codigos||[]).some(r => (r.processo||[]).length)).length;
+async function regrasModal(selected){
+  const config = platform.routing();
+  if (!config) return toast("As definições de gamas ainda não estão disponíveis.");
+  const ids = selected ? [selected.id] : Object.keys(S.artigos);
+  const articles = () => ids.map(id => S.artigos[id]).filter(Boolean);
+  const calculate = onlyEmpty => articles().map(article => applyRouting(config, article, onlyEmpty)).filter(row => row.changed);
   const m = openModal(`<header><h2>Gama operatória automática</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
-    <div class="muted" style="font-size:13px;line-height:1.6">
-      <b>Corte</b> todas as peças · <b>Orlagem</b> com X em C1/C2/L1/L2 · <b>Maquinação</b> com X em CNC · <b>Folha</b> e <b>Esquadrejadora</b> materiais com freixo/folha ·
-      <b>Marcenaria</b> e <b>Polimento</b> tudo o que não é melamina · <b>Montagem</b> artigos com mais de uma peça · <b>Embalagem</b> todos. Ferragens ficam sem gama operatória.
-    </div>
-    <div class="bar"><label><input type="radio" name="rg-m" value="vazios" checked> Só peças sem processo</label><label><input type="radio" name="rg-m" value="todos"> Todas (substitui o que existe${comProc ? ` em ${comProc} artigos` : ""})</label></div>
-    <div id="rg-res"></div>
+    <div class="bar"><label><input type="radio" name="rg-m" value="vazios" checked> Preencher só vazios</label><label><input type="radio" name="rg-m" value="todos"> Substituir gamas existentes</label></div>
+    <div id="rg-res" role="status"></div>
   </div>
   <footer><button class="btn" data-close>Cancelar</button><button class="btn pri" id="rg-ok">Aplicar</button></footer>`, "wide");
+  const onlyEmpty = () => $('input[name="rg-m"]:checked', m).value === "vazios";
   const draw = () => {
-    const so = $('input[name="rg-m"]:checked', m).value === "vazios";
-    const {cont, pecas, artsN, tipos} = calc(so);
-    putMarkup($("#rg-res", m), `<p style="margin:0 0 8px"><b>${artsN}</b> artigos · <b>${pecas}</b> peças com gama operatória · ${Object.entries(tipos).map(([k,v]) => `${TIPO_LBL[k]}: ${v}`).join(" · ")}</p>
-      <div class="tw"><table><thead><tr>${SETORES.map(x=>`<th class="pc">${x.t}</th>`).join("")}</tr></thead><tbody><tr>${SETORES.map(x=>`<td class="pc"><b>${cont[x.k]}</b></td>`).join("")}</tr></tbody></table></div>
-      <p class="muted" style="margin:6px 0 0;font-size:12px">Número de peças (e artigos, em Montagem e Embalagem) que passam por cada setor.</p>`);
-  };
-  draw(); $$('input[name="rg-m"]', m).forEach(i => i.onchange = draw);
-  $("#rg-ok", m).onclick = async () => {
-    const so = $('input[name="rg-m"]:checked', m).value === "vazios";
-    $("#rg-ok", m).disabled = true; let i = 0;
-    for (const a of arts){
-      const {art, n} = aplicarRegras(a, so);
-      if (!n && so && (a.processoArtigo||[]).length) continue;
-      art.atualizadoEm = new Date().toISOString(); S.artigos[art.id] = art;
-      const {id, ...d} = art;
-      try{ await db.doc("artigos/" + id).set(clean(d)); }catch(e){ toast(id + ": " + (e.code || e.message)); }
-      $("#rg-ok", m).textContent = `A gravar… ${++i}`;
+    const changed = calculate(onlyEmpty());
+    const pieces = changed.reduce((total, row) => total + row.pieces, 0);
+    const assembly = changed.filter(row => row.assembly).length;
+    const counts = Object.fromEntries(SETORES.map(operation => [operation.k, 0]));
+    for (const { article } of changed) {
+      for (const component of compsOf(article)) for (const step of component.processo) {
+        if (step in counts) counts[step]++;
+      }
     }
-    closeModal(); render(true); toast(`Gama operatória aplicada a ${i} artigos.`);
+    putMarkup($("#rg-res", m), `<p><b>${changed.length}</b> artigos com alterações · <b>${pieces}</b> peças · <b>${assembly}</b> conjuntos</p>
+      <div class="tw"><table><thead><tr>${SETORES.map(step=>`<th>${esc(step.t)}</th>`).join("")}</tr></thead>
+      <tbody><tr>${SETORES.map(step=>`<td>${counts[step.k]}</td>`).join("")}</tr></tbody></table></div>`);
+    $("#rg-ok", m).disabled = !changed.length;
+  };
+  draw(); $$('input[name="rg-m"]', m).forEach(input => input.onchange = draw);
+  $("#rg-ok", m).onclick = async () => {
+    if (platform.routing()?.revision !== config.revision) {
+      return toast("As regras mudaram. Reabra a pré-visualização antes de aplicar.");
+    }
+    const empty = onlyEmpty();
+    if (!empty && !window.confirm("Substituir as gamas existentes, incluindo as manuais?")) return;
+    $("#rg-ok", m).disabled = true;
+    let saved = 0, failed = 0;
+    for (const { article } of calculate(empty)) {
+      try { await saveArtigo(article, true); saved++; }
+      catch { failed++; }
+    }
+    closeModal(); render(true);
+    toast(`Gamas guardadas em ${saved} artigos.${failed ? ` Houve ${failed} gravações com falha.` : ""}`);
   };
 }
 function parseProc(v){
@@ -235,10 +219,10 @@ function parseProc(v){
 const { db, assets, downloads, user } = platform;
 const S = {
   artigos: {}, lojas: {}, picks: {}, envios: {}, loaded: {a:false, l:false, p:false, e:false},
-  fabMode: "loja", fabLoja: null, fabSetor: "corte", fabDone: false,
+  fabMode: "loja", fabLoja: null, fabSetor: "corte", fabPole: "", fabDone: false,
   view: "lojas", id: null, artTab: "geral", ro: !canWrite,
   q: "", qLoja: "", fEstado: "", fCat: "",
-  prodSel: new Set(), prodExcl: new Set(), prodMode: "consolidado",
+  prodSel: new Set(), prodExcl: new Set(), prodMode: "consolidado", prodPole: "", prodSector: "",
 };
 const dirty = new Set();          // paths being edited locally
 const queue = {}, busy = {}, writes = {};      // one write at a time per document
@@ -269,8 +253,10 @@ async function removeDoc(path){
   try { await db.doc(path).delete(); } catch(e){ toast("Não foi possível apagar: " + (e && e.message || e)); }
 }
 function saveArtigo(article, confirmed = false) {
-  (article.codigos || []).forEach(row => {
-    if (!row.uid) row.uid = rid();
+  const previous = S.artigos[article.id]?.codigos || [];
+  (article.codigos || []).forEach((row, index) => {
+    const old = previous[index];
+    if (!row.uid) row.uid = old && !old.uid && normPeca(old.peca) === normPeca(row.peca) ? `r${index}` : rid();
     if (!row.processo) row.processo = [];
   });
   article.atualizadoEm = new Date().toISOString();
@@ -298,15 +284,25 @@ function toast(msg){
   t.textContent = msg; clearTimeout(toastT); toastT = later(()=>t.remove(), 3500);
 }
 const MOBILE = () => window.matchMedia("(max-width:720px)").matches;
-const RO_OK = new Set(["arttab","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","fdone","festado","floja","fmode","fsetor","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
-const roBloq = act => S.ro && act && (!RO_OK.has(act) || ["pick", "pick-all", "pick-none", "pinc", "pinc-all", "pinc-none"].includes(act));
+const RO_OK = new Set(["arttab","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
+async function authorizeCutExport() {
+  try { await platform.api("/cut-export"); return true; }
+  catch { toast("Sem permissão para exportar a lista de corte."); return false; }
+}
+const CUT_ACTIONS = new Set(["centros-maq","copiar-prod","criar-lista","export-codigos","export-prod","falta-copy","pdf-codigos"]);
+const MARK_ACTIONS = new Set(["pick","pick-all","pick-none","item-fab","envios"]);
+const roBloq = act => act && (
+  actions && (CUT_ACTIONS.has(act) && !actions.includes("cut.export")
+    || MARK_ACTIONS.has(act) && !actions.includes("marks.record"))
+  || S.ro && !RO_OK.has(act)
+);
 const roAviso = () => toast("Só consulta: esta conta não pode gravar alterações.");
 // esconde os botões de edição e bloqueia os campos fora do Fabrico
 function aplicarRO(){
-  if (!S.ro) return;
+  if (!S.ro && !actions) return;
   document.querySelectorAll("[data-act]").forEach(el => { if (!roBloq(el.dataset.act) || el.dataset.roDone) return; el.dataset.roDone = "1";
     if (el.matches("input,select,textarea")) el.disabled = true; else el.style.display = "none"; });
-  document.querySelectorAll(".lojadrop-hint, [data-lojadrop] > .bar .muted").forEach(el => el.style.display = "none");
+  if (S.ro) document.querySelectorAll(".lojadrop-hint, [data-lojadrop] > .bar .muted").forEach(el => el.style.display = "none");
 }
 
 try{ listen(window.matchMedia("(max-width:720px)"), "change", () => render(true)); }catch(e){}
@@ -795,28 +791,49 @@ function codesPanel(a){
 function procPanel(a){
   const rows = a.codigos || [];
   const pa = a.processoArtigo || [];
+  const templates = platform.routing()?.templates ?? [];
+  const chooseTemplate = (row, index, label) => templates.length ? `<select class="in" data-act="gama-template" data-i="${index}" aria-label="Gama reutilizável — ${esc(label)}">
+    <option value="">Gama personalizada</option>
+    ${templates.filter(template => template.active || template.id === row.gamaId).map(template =>
+      `<option value="${esc(template.id)}" ${template.id === row.gamaId ? "selected" : ""} ${!template.active ? "disabled" : ""}>${esc(template.name)}${template.active ? "" : " (arquivada)"}</option>`).join("")}</select>` : "";
   const colAll = k => rows.length && rows.every(r => (r.processo||[]).includes(k));
   return `
   <div class="bar"><button class="btn" data-act="regras-art">Aplicar regras automáticas</button><span class="muted">Marque os setores por onde passa cada componente. A última linha serve para etapas do conjunto (ex.: montagem, embalagem). Clique no nome de um setor para marcar ou desmarcar a coluna toda.</span></div>
   <div class="card tw"><table class="mx">
-    <thead><tr><th>Componente</th><th class="num">Qtd</th>${SETORES.map(x=>`<th title="${esc(x.t)}"><button data-act="proc-col" data-s="${x.k}">${x.t}</button></th>`).join("")}</tr></thead>
+    <thead><tr><th>Componente</th><th class="num">Qtd</th>${SETORES.map(x=>`<th title="${esc(x.t)}"><button data-act="proc-col" data-s="${x.k}">${esc(x.t)}</button></th>`).join("")}</tr></thead>
     <tbody>
-      ${rows.map((r,i)=>`<tr><td><span class="tag" title="${esc(r.placa||"")}">${TIPO_LBL[tipoMaterial(r)]}</span> <span class="mono">${esc(r.peca||"—")}</span> <span class="muted">${esc(r.placa||"")}</span></td><td class="num">${esc(r.qtd)}</td>${SETORES.map(x=>`<td><input type="checkbox" id="px-${i}-${x.k}" data-act="proc" data-i="${i}" data-s="${x.k}" ${(r.processo||[]).includes(x.k)?"checked":""} aria-label="${esc(x.t)} — ${esc(r.peca||"linha "+(i+1))}"></td>`).join("")}</tr>`).join("")}
+      ${rows.map((r,i)=>`<tr><td><span class="tag" title="${esc(r.placa||"")}">${TIPO_LBL[tipoMaterial(r)]}</span> <span class="mono">${esc(r.peca||"—")}</span> <span class="muted">${esc(r.placa||"")}</span> ${chooseTemplate(r, i, r.peca || `linha ${i+1}`)}</td><td class="num">${esc(r.qtd)}</td>${SETORES.map(x=>`<td><input type="checkbox" id="px-${i}-${x.k}" data-act="proc" data-i="${i}" data-s="${x.k}" ${(r.processo||[]).includes(x.k)?"checked":""} aria-label="${esc(x.t)} — ${esc(r.peca||"linha "+(i+1))}"></td>`).join("")}</tr>`).join("")}
       ${rows.length ? "" : `<tr><td colspan="${SETORES.length+2}" class="muted">Ainda não há peças: carregue primeiro a lista de corte.</td></tr>`}
-      <tr class="artrow"><td><b>Artigo completo (conjunto)</b></td><td class="num">1</td>${SETORES.map(x=>`<td><input type="checkbox" id="px-a-${x.k}" data-act="proc" data-i="-1" data-s="${x.k}" ${pa.includes(x.k)?"checked":""} aria-label="${esc(x.t)} — artigo completo"></td>`).join("")}</tr>
+      <tr class="artrow"><td><b>Artigo completo (conjunto)</b> ${chooseTemplate(a, -1, "artigo completo")}</td><td class="num">1</td>${SETORES.map(x=>`<td><input type="checkbox" id="px-a-${x.k}" data-act="proc" data-i="-1" data-s="${x.k}" ${pa.includes(x.k)?"checked":""} aria-label="${esc(x.t)} — artigo completo"></td>`).join("")}</tr>
     </tbody>
     <tfoot><tr><td colspan="2">Componentes por setor</td>${SETORES.map(x=>`<td class="mono">${rows.filter(r=>(r.processo||[]).includes(x.k)).length + (pa.includes(x.k)?1:0) || "·"}</td>`).join("")}</tr></tfoot>
   </table></div>
-  <div class="bar"><b>Gama operatória do artigo:</b> ${rotaHtml(rotaOf(a))}</div>
-  <div class="muted" style="font-size:12.5px;line-height:1.7">Sequências: <b>Melamina</b> corte › orlagem › furação › montagem › embalagem · <b>Folha</b> corte › folha › esquadrejadora › orlagem › furação › marcenaria › polimento › montagem › embalagem · <b>MDF / Valchromat</b> corte › furação › marcenaria › polimento › montagem › embalagem</div>`;
+  <div class="bar"><b>Gama operatória do artigo:</b> ${rotaHtml(rotaOf(a))}</div>`;
 }
 
 /* ---------- view: Fabrico ---------- */
+const poleName = id => platform.routing()?.poles.find(pole => pole.id === id)?.name || id;
+const locate = (project, item, sector) => platform.operationPole(project, item, sector);
+const operationPoleText = (project, item, sector) =>
+  poleName(locate(project, item, sector)) || "Atribuição de polo pendente";
+const poleMatches = (filter, pole) => !filter || (filter === "pending" ? !pole : filter === pole);
+const poleFilter = (action, selected) => `<select class="in" data-act="${action}" aria-label="Filtrar polo">
+  <option value="">Todos os polos</option>
+  ${(platform.routing()?.poles || []).map(pole => `<option value="${esc(pole.id)}" ${pole.id === selected ? "selected" : ""}>${esc(pole.name)}</option>`).join("")}
+  <option value="pending" ${selected === "pending" ? "selected" : ""}>Atribuição pendente</option>
+</select>`;
+function usesOperationMarks(project, item, sector) {
+  return platform.projectPole(project) || S.lojas[project]?.estado === "Em produção"
+    || (platform.routing() && sector && !locate(project, item, sector));
+}
 function sectorCell(l, it, st, k){
   const c = st.per[k];
   if (c.st === "na") return `<td class="pc na">·</td>`;
   const lbl = c.st === "done" ? "✓" : `${c.done}/${c.need}`;
-  return `<td class="pc"><button class="sb ${c.st}" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${k}" title="${esc(setorT(k))}: ${c.done} de ${c.need} componentes\n1 clique: abrir · 2 cliques: marcar feito · 3 cliques: anular">${lbl}</button></td>`;
+  const hint = usesOperationMarks(l.id, it.uid, k) ? "" : "\n1 clique: abrir · 2 cliques: marcar feito · 3 cliques: anular";
+  const location = operationPoleText(l.id, it.uid, k);
+  return `<td class="pc"><button class="sb ${c.st}" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${k}" title="${esc(setorT(k))}: ${c.done} de ${c.need} componentes · ${esc(location)}${hint}">${lbl}</button>
+    ${!locate(l.id, it.uid, k) ? '<small class="muted">Polo pendente</small>' : ""}</td>`;
 }
 // Loja 100% enviada para o Polo 1: todos os artigos com a quantidade toda enviada
 function lojaFab100(l){
@@ -845,19 +862,23 @@ function vFabrico(){
       const st = itemStatus(l.id, it); if (!st) continue;
       SETORES.forEach(x => { if (st.per[x.k].need && st.per[x.k].st !== "done") pend[x.k]++; });
       const c = st.per[S.fabSetor];
-      if (c.need && (S.fabDone || c.st !== "done")) rows.push({l, it, a:S.artigos[it.artigoId], c, st});
+      if (c.need && poleMatches(S.fabPole, locate(l.id, it.uid, S.fabSetor)) && (S.fabDone || c.st !== "done"))
+        rows.push({l, it, a:S.artigos[it.artigoId], c, st});
     }
     if (MOBILE()) return head + `
-    <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${x.t} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
+    <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
+    <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${esc(x.t)} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
     <div class="mrow"><b style="flex:1">${esc(setorT(S.fabSetor))} · ${rows.filter(r=>r.c.st!=="done").length} por fazer</b><label class="muted" style="font-size:13px"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Concluídos</label></div>
     ${rows.length ? `<div class="mlist">${rows.map(r => { const d = dueInfo(r.l); return `
       <div class="mcard">
-        <button class="mi-top" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}">${miniThumb(r.a)}<div class="mi-txt"><span class="ref">${esc(r.a.ref)}</span><div class="mi-nome">${esc(r.a.nome)}</div><div class="due ${d.cls}">${esc(r.l.nome)} · ${fmtDate(r.it.dataEntrega||r.l.dataEntrega)}</div></div><span class="mqtyb">×${fmt(num(r.it.qtd))}</span></button>
+        <button class="mi-top" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}">${miniThumb(r.a)}<div class="mi-txt"><span class="ref">${esc(r.a.ref)}</span><div class="mi-nome">${esc(r.a.nome)}</div><div class="due ${d.cls}">${esc(r.l.nome)} · ${fmtDate(r.it.dataEntrega||r.l.dataEntrega)} · ${esc(operationPoleText(r.l.id, r.it.uid, S.fabSetor))}</div></div><span class="mqtyb">×${fmt(num(r.it.qtd))}</span></button>
         <div class="mrow"><button class="sb ${r.c.st}" data-act="pick" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}" style="min-width:64px">${r.c.st==="done"?"✓":r.c.done+"/"+r.c.need}</button><span style="flex:1"></span>
-          ${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</div>
+          ${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : !locate(r.l.id, r.it.uid, S.fabSetor)
+          ? '<span class="muted">Atribuição pendente</span>' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</div>
       </div>`; }).join("")}</div>` : `<div class="mempty">Nada pendente em ${esc(setorT(S.fabSetor))}.</div>`}`;
     return head + `
-    <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${x.t} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
+    <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
+    <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${esc(x.t)} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
     <div class="bar"><h3>${esc(setorT(S.fabSetor))}</h3><span class="muted">${rows.filter(r=>r.c.st!=="done").length} artigos por concluir · ordenado por data de entrega</span><span class="grow"></span>
       <label class="muted"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Mostrar concluídos</label></div>
     ${rows.length ? `<div class="card tw"><table class="rt">
@@ -867,7 +888,8 @@ function vFabrico(){
         <td><button class="linkbtn" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}"><span class="mono">${esc(r.a.ref)}</span> ${esc(r.a.nome)}</button></td><td class="num">${fmt(num(r.it.qtd))}</td>
         <td><button class="sb ${r.c.st}" data-act="pick" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">${r.c.done}/${r.c.need}</button></td>
         <td>${faseHtml(r.st)}</td>
-        <td style="text-align:right">${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</td></tr>`; }).join("")}</tbody></table></div>`
+        <td style="text-align:right">${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : !locate(r.l.id, r.it.uid, S.fabSetor)
+          ? '<span class="muted">Atribuição pendente</span>' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</td></tr>`; }).join("")}</tbody></table></div>`
       : `<div class="card empty"><h3>Nada pendente em ${esc(setorT(S.fabSetor))}</h3><p>Os artigos das lojas ativas que passam por este setor já estão picados, ou ainda não têm processo definido.</p></div>`}`;
   }
   if (!S.fabLoja || !S.lojas[S.fabLoja] || !all.includes(S.lojas[S.fabLoja])) S.fabLoja = (ativas[0] || all[0]).id;
@@ -895,7 +917,7 @@ function vFabrico(){
       <button class="mi-top" data-act="item-fab" data-l="${esc(l.id)}" data-u="${esc(it.uid)}">${miniThumb(a)}<div class="mi-txt"><span class="ref">${esc(a.ref)}</span><div class="mi-nome">${esc(a.nome)}</div></div><span class="mqtyb">×${fmt(num(it.qtd))}</span></button>
       <div class="mrow">${faseHtml(st)}${ls.length ? `<button class="envbtn due ${e >= num(it.qtd) ? "far" : "soon"}" data-act="envios" data-l="${esc(l.id)}" data-u="${esc(it.uid)}">Polo 1: ${fmt(e)}/${fmt(num(it.qtd))}${u ? " · " + fmtDT(u.em) : ""} ▸</button>` : ""}</div>
       ${st.tot ? `<div class="mprog"><span class="prog"><i style="width:${Math.round(st.pct*100)}%"></i></span><b>${Math.round(st.pct*100)}%</b></div>` : ""}
-      <div class="mchips">${SETORES.filter(x => st.per[x.k].st !== "na").map(x => { const c = st.per[x.k]; return `<button class="sb ${c.st} mchip" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${x.k}" title="${esc(x.t)}"><span class="k">${x.a}</span><span class="v">${c.st==="done"?"✓":c.done+"/"+c.need}</span></button>`; }).join("")}</div>
+      <div class="mchips">${SETORES.filter(x => st.per[x.k].st !== "na").map(x => { const c = st.per[x.k]; return `<button class="sb ${c.st} mchip" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${x.k}" title="${esc(x.t)}"><span class="k">${esc(x.a)}</span><span class="v">${c.st==="done"?"✓":c.done+"/"+c.need}</span></button>`; }).join("")}</div>
     </div>`; }).join("")}</div>`}`;
   return head + `
   <div class="bar">
@@ -911,7 +933,7 @@ function vFabrico(){
   ${itens.length && !hist ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico" role="tab">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados" role="tab">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}
   ${itens.length && !vis.length ? `<div class="card empty"><h3>${ftab==="enviados" ? "Ainda não há artigos enviados" : "Todos os artigos desta loja já foram enviados"}</h3><p>${ftab==="enviados" ? "Um artigo passa para aqui quando a quantidade da loja estiver toda enviada para o Polo 1." : "Veja-os no separador Enviados."}</p></div>` : ""}
   ${vis.length ? `<div class="card tw"><table class="rt">
-    <thead><tr><th style="width:64px"></th><th>Artigo</th><th class="num">Qtd</th><th>Fase atual</th><th>Avanço</th>${SETORES.map(x=>`<th class="pc" title="${esc(x.t)}">${x.a}</th>`).join("")}</tr></thead>
+    <thead><tr><th style="width:64px"></th><th>Artigo</th><th class="num">Qtd</th><th>Fase atual</th><th>Avanço</th>${SETORES.map(x=>`<th class="pc" title="${esc(x.t)}">${esc(x.a)}</th>`).join("")}</tr></thead>
     <tbody>${vis.map(({it,a,st})=>`<tr>
       <td>${miniThumb(a)}</td><td><button class="linkbtn" data-act="item-fab" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" title="Abrir componentes e gama operatória"><span class="mono">${esc(a.ref)}</span><br>${esc(a.nome)}</button></td><td class="num">${fmt(num(it.qtd))}</td>
       <td>${faseHtml(st)}${(() => { const ls = envList(l.id, it.uid); if (!ls.length) return ""; const e = enviado(l.id, it.uid), u = ls.filter(x => num(x.qtd) > 0).pop();
@@ -926,6 +948,8 @@ function itemFabModal(lojaId, uid){
   const l = S.lojas[lojaId], it = findItem(lojaId, uid); if (!l || !it) return;
   const a = S.artigos[it.artigoId]; if (!a) return;
   const comps = compsOf(a);
+  const mapped = usesOperationMarks(lojaId, uid) || comps.some(component =>
+    component.processo.some(sector => usesOperationMarks(lojaId, uid, sector)));
   const rowsCorte = a.codigos || [];
   const qItem = num(it.qtd);
   // estado: setor -> {compUid: {em,por}} ; edits guardados à parte
@@ -936,9 +960,9 @@ function itemFabModal(lojaId, uid){
   <div class="body">
     <div class="bar"><span class="muted">${esc(a.nome||"")} · <b>${fmt(qItem)}</b> un. nesta loja · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</span><span class="grow"></span>${(a.desenhosGerais||[]).length ? `<button class="btn sm" id="if-geral">Ver desenho geral</button>` : ""}<span id="if-prog"></span></div>
     <div class="ifab" id="if-list"></div>
-    <p class="muted" style="margin:0;font-size:12px">Clique num setor para o marcar como executado (verde). As alterações ficam a laranja até gravar.</p>
+    <p class="muted" style="margin:0;font-size:12px">${mapped ? "Abra um setor para registar, corrigir ou anular picagens." : "Clique num setor para o marcar como executado (verde). As alterações ficam a laranja até gravar."}</p>
   </div>
-  <footer><button class="btn" id="if-all">Marcar tudo</button><button class="btn pri" id="if-envio">Envio para Polo 1</button><span class="muted" style="font-size:12.5px">${(() => { const e = enviado(lojaId, uid); return e ? `Já enviados: <b>${fmt(e)}</b> de ${fmt(qItem)}` : ""; })()}</span><button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button><button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}${enviado(lojaId, uid) > 0 ? `<button class="btn danger" id="if-anular">Anular envio</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Cancelar</button><button class="btn pri big" id="if-save">Gravar</button></footer>`, "wide");
+  <footer>${mapped ? '<button class="btn pri" id="if-marks">Gerir picagens</button>' : '<button class="btn" id="if-all">Marcar tudo</button>'}<button class="btn pri" id="if-envio">Envio para Polo 1</button><span class="muted" style="font-size:12.5px">${(() => { const e = enviado(lojaId, uid); return e ? `Já enviados: <b>${fmt(e)}</b> de ${fmt(qItem)}` : ""; })()}</span><button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button><button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}${enviado(lojaId, uid) > 0 ? `<button class="btn danger" id="if-anular">Anular envio</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Cancelar</button>${mapped ? "" : '<button class="btn pri big" id="if-save">Gravar</button>'}</footer>`, "wide");
   const draw = () => {
     let tot = 0, done = 0;
     putMarkup($("#if-list", m), comps.map(c => {
@@ -958,7 +982,9 @@ function itemFabModal(lojaId, uid){
   };
   draw();
   $("#if-list", m).addEventListener("click", e => {
-    const b = e.target.closest(".step"); if (b){ const k = b.dataset.k, c = b.dataset.c; if (cur[k][c]) delete cur[k][c]; else cur[k][c] = base[k][c] || {em: new Date().toISOString(), por: myId}; draw(); return; }
+    const b = e.target.closest(".step");
+    if (b && mapped) { openMappedMarks(lojaId, uid, b.dataset.k); return; }
+    if (b){ const k = b.dataset.k, c = b.dataset.c; if (cur[k][c]) delete cur[k][c]; else cur[k][c] = base[k][c] || {em: new Date().toISOString(), por: myId}; draw(); return; }
     const d = e.target.closest("[data-dw]"); if (d) viewDrawing("componentes", +d.dataset.dw, a.id);
   });
   $("#if-envio", m).onclick = () => envioDialog(lojaId, uid);
@@ -967,6 +993,10 @@ function itemFabModal(lojaId, uid){
   $("#if-etq", m).onclick = () => envioDialog(lojaId, uid, true);
   $("#if-reg", m).onclick = () => envioDialog(lojaId, uid, false, true);
   if ($("#if-hist", m)) $("#if-hist", m).onclick = () => enviosDialog(lojaId, uid);
+  if (mapped) {
+    $("#if-marks", m).onclick = () => openMappedMarks(lojaId, uid);
+    return;
+  }
   $("#if-all", m).onclick = () => { const now = new Date().toISOString(); comps.forEach(c => c.processo.forEach(k => { if (!cur[k][c.uid]) cur[k][c.uid] = {em: now, por: myId}; })); draw(); };
   $("#if-save", m).onclick = () => {
     let n = 0;
@@ -1043,8 +1073,11 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
       busy(true); bt.textContent = imprimir ? "A gerar…" : "A registar…";
       const n = sel.reduce((s,x) => s + x.qtd, 0);
       const ev = {lojaId, itemUid: uid, artigoId: a.id, ref: a.ref, loja: l.nome, qtd: 0, tipo: "componentes", comps: sel.map(x => ({uid: x.uid, peca: x.peca, obs: x.obs, placa: x.placa, qtd: x.qtd})), destino: "Polo 1", em: now, por: myId};
-      const ref = db.collection("envios").doc(); S.envios[ref.id] = {...ev, id: ref.id};
-      try{ await ref.set(ev); }catch(e){ toast("Não foi possível registar o envio: " + (e.code || e.message)); }
+      const ref = db.collection("envios").doc();
+      try{ await ref.set(ev); }catch(e){
+        busy(false); bt.textContent = imprimir ? "Registar envio e imprimir" : "✓ Só registar";
+        return toast("Não foi possível registar o envio: " + (e.message || e.code));
+      }
       if (imprimir){ try{ await imprimirEtiqueta(await folhaEnvioPdf(a, l, it, n, ja, tot, now, sel), a, l, n); }catch(e){ toast("Envio registado, mas a etiqueta falhou: " + (e.message || e)); } }
       else toast(`Envio registado (sem etiqueta): ${n} peça(s) de ${a.ref}.`);
       closeModal(); render(true); enviosDialog(lojaId, uid, ref.id); return;
@@ -1054,7 +1087,7 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
     busy(true); bt.textContent = imprimir ? "A gerar…" : "A registar…";
     const ev = {lojaId, itemUid: uid, artigoId: a.id, ref: a.ref, loja: l.nome, qtd, destino: "Polo 1", em: now, por: myId};
     const marcas = [];
-    if (ja + qtd >= tot){   // completo: conclui todos os setores do artigo nesta loja
+    if (!usesOperationMarks(lojaId, uid) && ja + qtd >= tot){   // completo: conclui todos os setores do artigo nesta loja
       for (const x of SETORES){
         const cs = compsOf(a).filter(c => c.processo.includes(x.k)); if (!cs.length) continue;
         const cur = clean((S.picks[pickId(lojaId, uid, x.k)]||{}).comps || {});
@@ -1063,8 +1096,11 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
       }
     }
     ev.marcas = marcas.map(([k,c]) => k + "|" + c);
-    const ref = db.collection("envios").doc(); S.envios[ref.id] = {...ev, id: ref.id};
-    try{ await ref.set(ev); }catch(e){ toast("Não foi possível registar o envio: " + (e.code || e.message)); }
+    const ref = db.collection("envios").doc();
+    try{ await ref.set(ev); }catch(e){
+      busy(false); bt.textContent = imprimir ? "Registar envio e imprimir" : "✓ Só registar";
+      return toast("Não foi possível registar o envio: " + (e.message || e.code));
+    }
     if (imprimir){ try{ await imprimirEtiqueta(await folhaEnvioPdf(a, l, it, qtd, ja + qtd, tot, now), a, l, qtd); }catch(e){ toast("Envio registado, mas a etiqueta falhou: " + (e.message || e)); } }
     else toast(`Envio registado (sem etiqueta): ${qtd} × ${a.ref}.`);
     closeModal(); render(true); enviosDialog(lojaId, uid, ref.id);
@@ -1095,9 +1131,12 @@ function anularDialog(lojaId, uid){
     if (n <= 0 || n > ja) return toast(`Indique uma quantidade entre 1 e ${fmt(ja)}.`);
     $("#an-ok", vr).disabled = true;
     const ev = {lojaId, itemUid: uid, artigoId: a.id, ref: a.ref, loja: l.nome, qtd: -n, destino: "Polo 1", tipo: "anulacao", em: new Date().toISOString(), por: myId};
-    const ref = db.collection("envios").doc(); S.envios[ref.id] = {...ev, id: ref.id};
-    try{ await ref.set(ev); }catch(e){ toast("Não foi possível anular: " + (e.code || e.message)); return; }
-    if (ja - n < tot){   // deixou de estar todo enviado: retira as marcas que o envio tinha feito
+    const ref = db.collection("envios").doc();
+    try{ await ref.set(ev); }catch(e){
+      $("#an-ok", vr).disabled = false;
+      return toast("Não foi possível anular: " + (e.message || e.code));
+    }
+    if (!usesOperationMarks(lojaId, uid) && ja - n < tot){   // deixou de estar todo enviado: retira as marcas que o envio tinha feito
       const marcas = new Set(hist.flatMap(e => e.marcas || []));
       for (const x of SETORES){
         const id = pickId(lojaId, uid, x.k); const cur = clean((S.picks[id]||{}).comps || {}); let mud = false;
@@ -1220,8 +1259,11 @@ function enviosDialog(lojaId, uid, novoId){
     const ba = ev.target.closest("[data-ev-anul]");
     if (ba){ const e0 = S.envios[ba.dataset.evAnul]; if (!e0) return; ba.disabled = true;
       const an = {lojaId, itemUid: uid, artigoId: a.id, ref: a.ref, loja: l.nome, qtd: 0, tipo: "anulacao", anulaId: e0.id, comps: e0.comps, destino: "Polo 1", em: new Date().toISOString(), por: myId};
-      const ref = db.collection("envios").doc(); S.envios[ref.id] = {...an, id: ref.id};
-      try{ await ref.set(an); toast("Envio de componentes anulado."); }catch(err){ toast("Não foi possível anular: " + (err.code || err.message)); }
+      const ref = db.collection("envios").doc();
+      try{ await ref.set(an); toast("Envio de componentes anulado."); }catch(err){
+        ba.disabled = false;
+        return toast("Não foi possível anular: " + (err.message || err.code));
+      }
       render(true); enviosDialog(lojaId, uid); return; }
     const bp = ev.target.closest("[data-ev-print],[data-ev-pdf]"); if (!bp) return;
     const e = S.envios[bp.dataset.evPrint || bp.dataset.evPdf]; if (!e) return;
@@ -1251,7 +1293,14 @@ function findItem(lojaId, uid){ const l = S.lojas[lojaId]; return l && (l.itens|
 // Células dos setores: 1 clique abre a janela · 2 cliques marca o setor como feito · 3 cliques anula o que está marcado
 const PICK_CLICK_MS = 380;
 const pickClk = {};
+function openMappedMarks(lojaId, uid, setor) {
+  const shop = S.lojas[lojaId], item = findItem(lojaId, uid);
+  if (!shop || !item) return;
+  closeModal();
+  showMarks({ project: lojaId, item: uid, sector: setor, title: S.artigos[item.artigoId]?.ref || uid, shop: shop.nome });
+}
 function pickClicks(lojaId, uid, setor){
+  if (usesOperationMarks(lojaId, uid, setor)) return openMappedMarks(lojaId, uid, setor);
   const key = lojaId + "|" + uid + "|" + setor;
   const c = pickClk[key] || (pickClk[key] = {n: 0, t: null});
   c.n++; clearTimeout(c.t);
@@ -1270,6 +1319,7 @@ function pickNone(lojaId, uid, setor){
   toast(`${a.ref} · ${setorT(setor)}: marcação anulada.`);
 }
 function pickAll(lojaId, uid, setor){
+  if (usesOperationMarks(lojaId, uid, setor)) return openMappedMarks(lojaId, uid, setor);
   const it = findItem(lojaId, uid); if (!it) return; const a = S.artigos[it.artigoId];
   const cur = clean((S.picks[pickId(lojaId, uid, setor)]||{}).comps || {});
   const now = new Date().toISOString();
@@ -1518,7 +1568,7 @@ async function scanProgramas(files, somar){   // somar: só acrescenta máquinas
       const velho = maqsOf(row.modulo).join(" / ");
       if (novo !== velho){
         row.modulo = novo || (maqsOf(row.modulo).length ? "" : row.modulo); linMud++; mud = true;
-        if (novo){ if (!/x/i.test(row.cnc||"")) row.cnc = "X"; if ((row.processo||[]).length && !row.processo.includes("maquinacao")) row.processo = sortSet([...row.processo, "maquinacao"]); }
+        if (novo) associateCnc(platform.routing(), row);
       }
       const fich = x ? (somar ? {...(row.progFicheiros||{}), ...x.fich} : x.fich) : null;
       if (JSON.stringify(fich || null) !== JSON.stringify(row.progFicheiros || null)){ if (fich) row.progFicheiros = fich; else delete row.progFicheiros; mud = true; }
@@ -1617,6 +1667,25 @@ function verGeral(id){
   if (i < 0) i = ds.findIndex(d => d.tipo === "pdf");
   viewDrawing("desenhosGerais", Math.max(0, i), id);
 }
+function productionOperations(lojas) {
+  const entries = lojas.filter(shop => shop.estado === "Em produção").flatMap(shop =>
+    (shop.itens || []).flatMap(item => {
+      const article = S.artigos[item.artigoId];
+      return rotaOf(article || {}).filter(sector => (!S.prodSector || S.prodSector === sector)
+        && poleMatches(S.prodPole, locate(shop.id, item.uid, sector)))
+        .map(sector => ({shop, item, ref: article.ref, sector}));
+    }));
+  return `<div class="card pad"><div class="bar"><h3>Operações por polo</h3>${poleFilter("prod-pole", S.prodPole)}
+    <select class="in" data-act="prod-sector" aria-label="Filtrar setor">
+      <option value="">Todos os setores</option>${SETORES.map(step =>
+        `<option value="${esc(step.k)}" ${S.prodSector === step.k ? "selected" : ""}>${esc(step.t)}</option>`).join("")}
+    </select></div>
+    ${entries.length ? `<div class="tw"><table><thead><tr><th>Loja</th><th>Artigo</th><th>Setor</th><th>Polo</th></tr></thead>
+      <tbody>${entries.map(({shop,item,ref,sector}) => `<tr><td>${esc(shop.nome)}</td><td>${esc(ref)}</td>
+        <td>${esc(setorT(sector))}</td><td>${esc(operationPoleText(shop.id,item.uid,sector))}</td></tr>`).join("")}</tbody></table></div>`
+      : '<p class="muted">Sem operações nas lojas selecionadas para este filtro.</p>'}
+  </div>`;
+}
 function vProducao(){
   const all = sortedLojas();
   if (!all.length) return `<div class="card empty"><h3>Ainda não há lojas</h3><p>Crie lojas e adicione artigos para gerar listas de produção.</p><a class="btn pri" href="#lojas">Ir para Lojas</a></div>`;
@@ -1648,10 +1717,15 @@ function vProducao(){
     <button class="btn" data-act="copiar-prod" ${lojas.length?"":"disabled"}>Copiar</button>
     <button class="btn pri" data-act="export-prod" ${lojas.length?"":"disabled"}>Exportar Excel</button>
   </div>
+  ${actions?.includes("cut.export") ? lojas.filter(l => l.estado === "Em produção" && (!S.prodSector || S.prodSector === "corte") &&
+    (l.itens || []).some(i => locate(l.id, i.uid, "corte") && poleMatches(S.prodPole, locate(l.id, i.uid, "corte"))
+      && compsOf(S.artigos[i.artigoId] || {}).some(c => c.processo.includes("corte"))))
+    .map(l => `<a class="btn" href="${esc(cutListUrl(l.id, S.prodPole))}" aria-label="Exportar lista de corte (CSV) · ${esc(l.nome)}">Exportar lista de corte (CSV) · ${esc(l.nome)}</a>`).join("") : ""}
   <div class="card pad" style="display:flex;flex-direction:column;gap:8px">
     <div class="bar"><b>Lojas</b><span class="muted">${lojas.length} de ${all.length} selecionadas</span><span class="grow"></span><button class="btn sm ghost" data-act="psel-all">Todas as ativas</button><button class="btn sm ghost" data-act="psel-none">Limpar</button></div>
     <div class="chips">${all.map(l=>{ const d=dueInfo(l); return `<button class="chip ${S.prodSel.has(l.id)?"on":""}" data-act="psel" data-id="${esc(l.id)}">${esc(l.nome)} <span class="due ${d.cls}">${fmtDate(l.dataEntrega)}</span></button>`; }).join("")}</div>
   </div>
+  ${productionOperations(lojas)}
   ${prodArtsHtml(lojas)}
   ${lojas.length ? `<div class="tiles">
     <div class="card tile"><div class="k">Artigos</div><div class="v">${fmt(artigosList.reduce((s,a)=>s+a.qtd,0))}</div></div>
@@ -1798,7 +1872,8 @@ function rowsToCodes(rows){
 function applyCodes(a, novas, mode){
   const art = clean(a); art.id = a.id;
   const meta = novas.meta || {};
-  art.codigos = mode === "substituir" ? [...novas] : [...(art.codigos||[]), ...novas];
+  art.codigos = mode === "substituir" ? mergeCutRows(art.codigos || [], novas, normPeca, copyProgrammes)
+    : [...(art.codigos||[]), ...novas];
   for (const k of ["qtdMoveis","dataLista","revisao","orlaLabel"]) if (meta[k]) art[k] = meta[k];
   if (meta.nome && !art.nome) art.nome = meta.nome;
   saveArtigo(art); render(true); toast(novas.length + " linhas " + (mode==="substituir"?"carregadas":"acrescentadas") + ".");
@@ -1935,6 +2010,13 @@ async function importArtigos(){
   }catch(e){ toast("Não consegui ler o ficheiro: " + e.message); }
 }
 
+function copyProgrammes(old, next) {
+  if (!maqsOf(next.modulo).length && maqsOf(old.modulo).length) {
+    next.modulo = old.modulo;
+    if (!/x/i.test(next.cnc || "")) next.cnc = "X";
+  }
+  if (old.progFicheiros) next.progFicheiros = old.progFicheiros;
+}
 const normPeca = v => String(v||"").toUpperCase().replace(/^0?3\.4\s*[-_.]?\s*/, "").replace(/\.[A-Z0-9]{2,4}$/, "").replace(/[^A-Z0-9]/g, "");
 // liga um ficheiro "03.4<código>" à peça da lista de corte: igual, ou começa pelo código e continua com separador/letra (nunca com outro dígito)
 const sepNorm = v => String(v||"").normalize("NFD").toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -2098,14 +2180,10 @@ async function importPasta(files){
           else { const wb = await readWorkbook(X, x.xls, {cellDates:true}); novas = rowsToCodes(sheetRows(X, wb)); }
           if (novas.length){
             const meta = novas.meta || {};
-            const antes = {}; (a.codigos||[]).forEach(r => { const k = normPeca(r.peca); if (k) antes[k] = r; });
-            a.codigos = [...novas];
-            a.codigos.forEach(r => { const o = antes[normPeca(r.peca)]; if (!o) return;   // mantém o que foi definido à mão na app
-              if (!maqsOf(r.modulo).length && maqsOf(o.modulo).length){ r.modulo = o.modulo; if (!/x/i.test(r.cnc||"")) r.cnc = "X"; }
-              if (o.progFicheiros) r.progFicheiros = o.progFicheiros;
-              if ((o.processo||[]).length) r.processo = o.processo; if (o.uid) r.uid = o.uid; });
-            a.codigos.forEach(r => { if (!(r.processo||[]).length) r.processo = processoAuto(r); });
-            if (!(a.processoArtigo||[]).length) a.processoArtigo = processoArtigoAuto(a);
+            const config = platform.routing();
+            if (!config) throw new Error("Definições de gamas indisponíveis.");
+            a.codigos = mergeCutRows(a.codigos || [], novas, normPeca, copyProgrammes);
+            a = applyRouting(config, a, true).article;
             for (const k of ["qtdMoveis","dataLista","revisao","orlaLabel"]) if (meta[k]) a[k] = meta[k];
             if (meta.nome && !a.nome) a.nome = meta.nome;
             a.listaCorteFicheiro = lf.name;
@@ -2123,8 +2201,7 @@ async function importPasta(files){
           if (!r) r = a.codigos.find(c => c.programa && sepNorm(c.programa) === sepNorm(base));
           if (!r){ progSem.push(ref + ": " + f.name); continue; }
           const ms = new Set([...maqsOf(r.modulo), maq]); r.modulo = MAQUINAS.filter(m => ms.has(m)).join(" / ");
-          if (!/x/i.test(r.cnc||"")) r.cnc = "X";
-          if ((r.processo||[]).length && !r.processo.includes("maquinacao")) r.processo = sortSet([...r.processo, "maquinacao"]);
+          associateCnc(platform.routing(), r);
           r.progFicheiros = {...(r.progFicheiros||{}), [maq]: f.name};
           nprog++;
         }
@@ -2274,7 +2351,8 @@ function criarListaModal(){
   $("#cl-tipo", m).onclick = e => { const b = e.target.closest("[data-t]"); if (b){ st.tipo = b.dataset.t; draw(); } };
   ["#cl-l", "#cl-a", "#cl-q"].forEach(id => $(id, m).addEventListener("input", draw));
   $("#cl-la", m).onchange = e => { const o = e.target.selectedOptions[0]; if (o && o.dataset.q) $("#cl-q", m).value = o.dataset.q; draw(); };
-  $("#cl-xls", m).onclick = () => {
+  $("#cl-xls", m).onclick = async () => {
+    if (!await authorizeCutExport()) return;
     const d = dados(); if (!d) return;
     const hoje = new Date().toLocaleDateString("pt-PT");
     let lojaNome = d.loja ? (d.loja.nome || "") : "";
@@ -2285,6 +2363,7 @@ function criarListaModal(){
     closeModal(); toast("Lista de corte exportada para Excel.");
   };
   $("#cl-pdf", m).onclick = async () => {
+    if (!await authorizeCutExport()) return;
     const d = dados(); if (!d) return; if (!downloads) return toast("Descarga indisponível nesta vista.");
     d.itens = d.itens.filter(x => (x.a.codigos||[]).length).sort((x,y) => String(x.a.ref).localeCompare(String(y.a.ref), "pt", {numeric:true}));
     const b = $("#cl-pdf", m); b.disabled = true; $("#cl-xls", m).disabled = true; b.textContent = "A gerar…";
@@ -2570,6 +2649,7 @@ listen(document, "click", async e => {
   if (t.dataset.go && !e.target.closest("button,a,input,select")){ location.hash = t.dataset.go; return; }
   const act = t.dataset.act; if (!act) return;
   if (roBloq(act)) return roAviso();
+  if (actions && CUT_ACTIONS.has(act) && !await authorizeCutExport()) return;
   const l = S.lojas[S.id], a = S.artigos[S.id], i = +t.dataset.i;
   switch(act){
     case "nova-loja": lojaForm(); break;
@@ -2590,7 +2670,7 @@ listen(document, "click", async e => {
     case "pick": pickClicks(t.dataset.l, t.dataset.u, t.dataset.s); break;
     case "pick-all": pickAll(t.dataset.l, t.dataset.u, t.dataset.s); break;
     case "proc-col": { const c = clean(a); c.id = a.id; const k = t.dataset.s; const rows = c.codigos||[]; const on = !(rows.length && rows.every(r => (r.processo||[]).includes(k)));
-      rows.forEach(r => { const p = new Set(r.processo||[]); if (on) p.add(k); else p.delete(k); r.processo = sortSet([...p]); }); saveArtigo(c); render(true); break; }
+      rows.forEach(r => { const p = new Set(r.processo||[]); if (on) p.add(k); else p.delete(k); manualSteps(r, "processo", sortSet([...p])); }); saveArtigo(c); render(true); break; }
     case "prod-loja": S.prodSel = new Set([t.dataset.id]); location.hash = "#producao"; break;
     case "novo-artigo": artigoForm(); break;
     case "editar-artigo": artigoForm(clean({...a, id:a.id})); break;
@@ -2607,7 +2687,7 @@ listen(document, "click", async e => {
     case "import-artigos": importArtigos(); break;
     case "regras": regrasModal(); break;
     case "placas": placasModal(); break;
-    case "regras-art": { const {art} = aplicarRegras(a, false); saveArtigo(art); render(true); toast("Gama operatória aplicada."); break; }
+    case "regras-art": regrasModal(a); break;
     case "import-pasta": {
       let input = $("#in-pasta");
       if (!input){ input = document.createElement("input"); input.type = "file"; input.id = "in-pasta"; input.hidden = true; input.multiple = true; input.setAttribute("webkitdirectory", ""); input.setAttribute("directory", ""); input.dataset.act = "pasta"; document.body.appendChild(input); }
@@ -2633,10 +2713,10 @@ listen(document, "click", async e => {
     case "maq": { const c = clean(S.artigos[S.id]); c.id = S.id; const r = c.codigos[+t.dataset.i]; if (!r) break;
       const cur = maqsOf(r.modulo), m = t.dataset.m, nv = cur.includes(m) ? cur.filter(x => x !== m) : [...cur, m];
       r.modulo = MAQUINAS.filter(x => nv.includes(x)).join(" / ");
-      if (nv.length && !/x/i.test(r.cnc||"")){ r.cnc = "X"; if ((r.processo||[]).length && !r.processo.includes("maquinacao")) r.processo = sortSet([...r.processo, "maquinacao"]); }
+      if (nv.length && !/x/i.test(r.cnc||"")) associateCnc(platform.routing(), r);
       saveArtigo(c); render(true); break; }
     case "add-codigo": { const c = clean(a); c.id = a.id; c.codigos = c.codigos||[]; const r = {}; COLS.forEach(k=>r[k.k]=""); r.qtd = "1"; const last = (c.codigos||[]).slice(-1)[0]; if (last){ r.placa = last.placa||""; r.grupo = last.grupo||""; } c.codigos.push(r); saveArtigo(c); render(true); const el = document.getElementById(`c-${c.codigos.length-1}-peca`); if (el) el.focus(); break; }
-    case "rm-codigo": { const c = clean(a); c.id = a.id; c.codigos.splice(i,1); saveArtigo(c); render(true); break; }
+    case "rm-codigo": { const c = clean(a); c.id = a.id; c.codigos.forEach((row, index) => { if (!row.uid) row.uid = `r${index}`; }); c.codigos.splice(i,1); saveArtigo(c); render(true); break; }
     case "colar-codigos": pasteModal(a); break;
     case "import-codigos": importCodesXlsx(a); break;
     case "export-codigos": artigoXlsx(a); break;
@@ -2674,10 +2754,24 @@ listen(document, "change", e => {
   if (roBloq(act)){ roAviso(); render(true); return; }
   const i = +t.dataset.i, f = t.dataset.f;
   if (act === "floja"){ S.fabLoja = t.value; render(true); }
+  else if (act === "fab-pole"){ S.fabPole = t.value; render(true); }
+  else if (act === "prod-pole"){ S.prodPole = t.value; render(true); }
+  else if (act === "prod-sector"){ S.prodSector = t.value; render(true); }
   else if (act === "fdone"){ S.fabDone = t.checked; render(true); }
-  else if (act === "proc"){ const c = clean(S.artigos[S.id]); c.id = S.id; const k = t.dataset.s;
-    const cur = new Set(i < 0 ? (c.processoArtigo||[]) : (c.codigos[i].processo||[])); if (t.checked) cur.add(k); else cur.delete(k);
-    if (i < 0) c.processoArtigo = sortSet([...cur]); else c.codigos[i].processo = sortSet([...cur]); saveArtigo(c); render(true); }
+  else if (act === "proc" || act === "gama-template"){ const c = clean(S.artigos[S.id]); c.id = S.id;
+    const target = i < 0 ? c : c.codigos[i], key = i < 0 ? "processoArtigo" : "processo";
+    const template = act === "gama-template" && platform.routing()?.templates.find(row => row.active && row.id === t.value);
+    if (template) {
+      target[key] = sortSet(template.steps);
+      target.gamaId = template.id;
+      delete target.gamaManual;
+    } else {
+      const current = new Set(target[key] || []);
+      if (act === "proc") { if (t.checked) current.add(t.dataset.s); else current.delete(t.dataset.s); }
+      manualSteps(target, key, sortSet([...current]));
+    }
+    saveArtigo(c); render(true);
+  }
   else if (act === "festado"){ S.fEstado = t.value; render(true); }
   else if (act === "fcat"){ S.fCat = t.value; render(true); }
   else if (act === "estado-loja"){ const c = clean(S.lojas[S.id]); c.id = S.id; c.estado = t.value; saveLoja(c); render(true); }
@@ -2702,6 +2796,8 @@ listen(window, "hashchange", () => { closeModal(); route(); window.scrollTo(0,0)
 function setSync(cls, txt){ const s = $("#sync"); s.className = "sync " + cls; $("span", s).textContent = txt; }
 function subscribe(col, key, store){
   return db.collection(col).onSnapshot(snap => {
+    const routing = platform.routing();
+    if (routing) SETORES = routing.operations.map(step => ({k:step.id, t:step.name, a:step.short, active:step.active}));
     const next = {};
     for (const d of snap.docs){
       const path = col + "/" + d.id;

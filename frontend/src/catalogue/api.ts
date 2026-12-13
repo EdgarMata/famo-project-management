@@ -1,15 +1,34 @@
+import type { RoutingSettings } from '../lacoste/routingRules';
+
 const api = '/api/v1';
 
 export interface Identity {
   can_write_articles: boolean;
   is_superadmin: boolean;
+  access_pending?: boolean;
+  profile_actions?: string[];
   user: { id: string; username: string; display_name: string };
 }
 
 export type AdminUser = Identity['user'] & {
   active: boolean;
   is_superadmin: boolean;
+  assignments: Assignment[];
 };
+
+export type Role = 'superadmin' | 'technical' | 'production' | 'operator';
+export interface Assignment { role: Role; project: string; pole: string; sector: string }
+export interface Matrix {
+  roles: Record<Role, string>;
+  history: { id: string; role: Role; action: string; allowed: boolean; changed_by: string; changed_at: string }[];
+  actions: { key: string; area: string; label: string; state: 'fixed' | 'available' | 'pending'; allowed: Record<Role, boolean> }[];
+}
+export interface ProjectOptions {
+  projects: { id: string; name: string; pole: string }[];
+  sectors: Record<string, string>;
+  poles?: Record<string, string>;
+}
+type MatrixChange = { role: Role; action: string; allowed: boolean; previous: boolean };
 
 export interface Invitation {
   id: string;
@@ -123,6 +142,19 @@ export async function login(username: string, password: string): Promise<Identit
 }
 export const logout = () => mutate('/auth/logout', 'POST');
 export const listAdminUsers = (signal: AbortSignal) => readJson<AdminUser[]>('/admin/users', signal);
+export const loadMatrix = (signal: AbortSignal) => readJson<Matrix>('/admin/permissions', signal);
+export const loadProjectOptions = (signal: AbortSignal) => readJson<ProjectOptions>('/admin/projects', signal);
+export async function saveMatrix(changes: MatrixChange[]): Promise<Matrix> {
+  return (await mutate('/admin/permissions', 'PUT', { changes })).json();
+}
+export async function saveProjectPole(project: string, pole: string): Promise<ProjectOptions> {
+  return (await mutate('/admin/projects/' + encodeURIComponent(project) + '/pole', 'PUT', { pole })).json();
+}
+export async function saveUserAccess(
+  id: string, access: { active: boolean; assignments: Assignment[] },
+): Promise<AdminUser> {
+  return (await mutate('/admin/users/' + encodeURIComponent(id) + '/access', 'PUT', access)).json();
+}
 export const listInvitations = (signal: AbortSignal) => readJson<Invitation[]>('/admin/invitations', signal);
 export async function inviteUser(email: string): Promise<Invitation> {
   return (await mutate('/admin/invitations', 'POST', { email })).json();
@@ -188,3 +220,56 @@ export async function moveDrawingForward(articleId: string, id: string): Promise
 export async function removeDrawing(articleId: string, id: string): Promise<Article> {
   return (await mutate(drawingsPath(articleId) + '/' + encodeURIComponent(id), 'DELETE')).json();
 }
+export interface PilotOperation {
+  sector: string;
+  sector_label: string;
+  pole: string | null;
+  pole_label: string | null;
+  eligible_poles: { id: string; name: string }[];
+  components: { id: string; name: string }[];
+  completed: string[];
+  version: string;
+  can_export: boolean;
+  can_record: boolean;
+  can_correct: boolean;
+  can_flag: boolean;
+  flagged: boolean;
+  flag_reason: string | null;
+}
+
+export interface PilotItem {
+  id: string;
+  article_id: string;
+  reference: string;
+  name: string;
+  description: string;
+  category: string;
+  dimensions: string;
+  editable: boolean;
+  drawings: { id: string; name: string }[];
+  operations: PilotOperation[];
+}
+
+export interface PilotWork {
+  awaiting_scope: boolean;
+  projects: { id: string; name: string; pole: string | null; items: PilotItem[]; can_export: boolean }[];
+}
+
+const pilotProject = (project: string) => '/pilot/projects/' + encodeURIComponent(project);
+export const getPilotWork = (signal: AbortSignal) => readJson<PilotWork>('/pilot/work', signal);
+export const cutListUrl = (project: string, pole?: string) =>
+  api + pilotProject(project) + '/cut-list' + (pole ? '?pole=' + encodeURIComponent(pole) : '');
+const pilotMarks = (project: string, item: string) => pilotProject(project) + '/items/' + encodeURIComponent(item) + '/marks';
+export const getPilotMarks = (project: string, item: string, signal: AbortSignal) =>
+  readJson<PilotOperation[]>(pilotMarks(project, item), signal);
+export const savePilotMark = (project: string, item: string, sector: string, payload: {
+  action: 'record' | 'flag' | 'correct' | 'annul'; components: string[]; reason: string; version: string;
+}) => mutate(pilotMarks(project, item) + '/' + encodeURIComponent(sector), 'POST', payload);
+
+export const loadRoutingSettings = (signal?: AbortSignal) => readJson<RoutingSettings>('/routing/settings', signal);
+export async function saveRoutingSettings(settings: RoutingSettings): Promise<RoutingSettings> {
+  return (await mutate('/routing/settings', 'PUT', settings)).json();
+}
+export const assignOperationPole = (project: string, item: string, sector: string, pole: string) =>
+  mutate(pilotProject(project) + '/items/' + encodeURIComponent(item) + '/operations/' + encodeURIComponent(sector) + '/pole',
+    'PUT', { pole });

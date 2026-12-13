@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.identity.dependencies import require_csrf
 from app.modules.identity.invitation_mail import send_invitation
+from app.modules.identity.permissions import RoleAssignment
 from app.modules.identity.models import UserInvitation
 from app.modules.identity.security import digest_opaque_token, generate_opaque_token
 from app.modules.identity.service import DuplicateUsernameError, create_user
@@ -145,6 +146,7 @@ def accept_invitation(
     except ValueError as exc:
         raise AppError(status_code=422, code="invalid_account", message=str(exc)) from exc
 
+    db.add(RoleAssignment(user_id=user.id, role="operator"))
     invite.accepted_at = datetime.now(UTC)
     invite.accepted_user_id = user.id
     db.commit()

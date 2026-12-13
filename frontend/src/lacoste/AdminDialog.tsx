@@ -1,3 +1,4 @@
+import { PermissionsPanel, UsersPanel } from './AccessAdmin';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { type AdminUser, ApiError, type Invitation, changeInvitation, inviteUser, listAdminUsers, listInvitations } from '../catalogue/api';
@@ -12,6 +13,7 @@ function errorMessage(error: unknown) {
 
 export function AdminDialog({ close }: { close: () => void }) {
   const panel = useRef<HTMLDialogElement>(null);
+  const [tab, setTab] = useState<'users' | 'invites' | 'permissions'>('invites');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -25,19 +27,26 @@ export function AdminDialog({ close }: { close: () => void }) {
   }, []);
 
   useEffect(() => {
+    if (tab === 'permissions') return;
     const controller = new AbortController();
     const { signal } = controller;
-    void Promise.all([listAdminUsers(signal), listInvitations(signal)]).then(([accounts, invitations]) => {
-      if (signal.aborted) return;
-      setUsers(accounts);
-      setInvites(invitations);
-    }).catch((reason: unknown) => {
+    const request = tab === 'users'
+      ? listAdminUsers(signal).then(accounts => { if (!signal.aborted) setUsers(accounts); })
+      : listInvitations(signal).then(invitations => { if (!signal.aborted) setInvites(invitations); });
+    void request.catch((reason: unknown) => {
       if (!signal.aborted) setError(errorMessage(reason));
     }).finally(() => {
       if (!signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, []);
+  }, [tab]);
+
+  function selectTab(next: typeof tab) {
+    if (next === tab) return;
+    setError('');
+    setLoading(next !== 'permissions');
+    setTab(next);
+  }
 
   async function save(action: () => Promise<Invitation>, onSuccess?: () => void) {
     if (busy) return;
@@ -71,7 +80,12 @@ export function AdminDialog({ close }: { close: () => void }) {
       <button className="btn sm" type="button" onClick={close}>Fechar</button>
     </div>
     {error && <p role="alert">{error}</p>}
-    <section aria-labelledby="invite-title">
+    <nav className="bar access-tabs" aria-label="Secções de administração">
+      <button className="btn" type="button" aria-pressed={tab === 'users'} disabled={busy} onClick={() => selectTab('users')}>Utilizadores</button>
+      <button className="btn" type="button" aria-pressed={tab === 'permissions'} disabled={busy} onClick={() => selectTab('permissions')}>Permissões</button>
+      <button className="btn" type="button" aria-pressed={tab === 'invites'} disabled={busy} onClick={() => selectTab('invites')}>Convites</button>
+    </nav>
+    {tab === 'invites' && <section aria-labelledby="invite-title">
       <h3 id="invite-title">Convites</h3>
       <form className="bar admin-invite-form" method="post" onSubmit={create}>
         <label>E-mail <input className="in" type="email" name="email" autoComplete="off" maxLength={254} required /></label>
@@ -95,18 +109,9 @@ export function AdminDialog({ close }: { close: () => void }) {
         </table>
       </div>}
       {!loading && !error && invites.length === 0 && <p>Sem convites.</p>}
-    </section>
-    <section aria-labelledby="users-title">
-      <h3 id="users-title">Utilizadores existentes</h3>
-      {loading ? <p role="status">A carregar…</p> : <div className="tw" tabIndex={0} role="region" aria-label="Lista de utilizadores">
-        <table>
-          <thead><tr><th>Utilizador</th><th>Nome</th><th>Perfil</th><th>Estado</th></tr></thead>
-          <tbody>{users.map(user => <tr key={user.id}>
-            <td>{user.username}</td><td>{user.display_name}</td>
-            <td>{user.is_superadmin ? 'Superadmin' : 'Normal'}</td><td>{user.active ? 'Ativo' : 'Inativo'}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>}
-    </section>
+    </section>}
+    {tab === 'users' && (loading ? <p role="status">A carregar…</p>
+      : <UsersPanel users={users} onSave={user => setUsers(current => current.map(row => row.id === user.id ? user : row))} />)}
+    {tab === 'permissions' && <PermissionsPanel />}
   </dialog>;
 }

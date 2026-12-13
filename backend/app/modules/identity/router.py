@@ -15,6 +15,7 @@ from app.modules.identity.dependencies import (
     require_csrf,
 )
 from app.modules.identity.models import AuthSession
+from app.modules.identity.permissions import Access
 from app.modules.identity.password import PasswordService
 from app.modules.identity.rate_limit import LoginRateLimiter
 from app.modules.identity.schemas import (
@@ -69,10 +70,13 @@ def _clear_session_cookie(response: Response, *, settings: Settings) -> None:
     )
 
 
-def _build_me_response(auth_session: AuthSession) -> AuthMeResponse:
+def _build_me_response(db: Session, auth_session: AuthSession) -> AuthMeResponse:
     user = auth_session.user
+    access = Access(db, user)
     return AuthMeResponse(
-        can_write_articles=user.is_superadmin,
+        can_write_articles=access.global_action("technical.edit"),
+        access_pending=access.awaiting_scope(),
+        profile_actions=sorted(access.grants["superadmin"]),
         is_superadmin=user.is_superadmin,
         user=AuthenticatedUserResponse(
             id=user.id,
@@ -208,17 +212,18 @@ def login(
             "correlation_id": correlation_id,
         },
     )
-    return _build_me_response(auth_session)
+    return _build_me_response(db, auth_session)
 
 
 @router.get("/me", response_model=AuthMeResponse)
 def get_me(
     response: Response,
     auth_session: AuthSession = Depends(get_current_session),
+    db: Session = Depends(get_db_session),
 ) -> AuthMeResponse:
     """Return public identity and session metadata for the authenticated user."""
     _set_no_store_headers(response)
-    return _build_me_response(auth_session)
+    return _build_me_response(db, auth_session)
 
 
 @router.post(

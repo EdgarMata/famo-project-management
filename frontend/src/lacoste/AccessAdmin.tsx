@@ -1,0 +1,222 @@
+import { useEffect, useState, type FormEvent } from 'react';
+
+import {
+  type AdminUser, type Assignment, type Matrix, type ProjectOptions, type Role,
+  loadMatrix, loadProjectOptions, saveMatrix, saveProjectPole, saveUserAccess,
+} from '../catalogue/api';
+
+const roles: Record<Role, string> = {
+  superadmin: 'Superadmin', technical: 'Gabinete Técnico',
+  production: 'Responsável de Produção', operator: 'Operador',
+};
+const emptyScope = (role: Role): Assignment => ({ role, project: '', pole: '', sector: '' });
+const message = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir o pedido.';
+
+export function PermissionsPanel() {
+  const [saved, setSaved] = useState<Matrix>();
+  const [draft, setDraft] = useState<Matrix>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadMatrix(controller.signal).then(matrix => {
+      setSaved(matrix); setDraft(matrix);
+    }).catch(error => { if (!controller.signal.aborted) setError(message(error)); });
+    return () => controller.abort();
+  }, [reload]);
+
+  if (!saved || !draft) return error ? <p role="alert">{error}</p> : <p role="status">A carregar permissões…</p>;
+  const columns = Object.keys(draft.roles) as Role[];
+  const changes = draft.actions.flatMap((action, index) => columns.flatMap(role => {
+    const previous = saved.actions[index].allowed[role];
+    return previous !== action.allowed[role] ? [{ action: action.key, role, allowed: action.allowed[role], previous }] : [];
+  }));
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const updated = await saveMatrix(changes);
+      setSaved(updated); setDraft(updated); setNotice('Permissões guardadas.');
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <form className="permissions-panel" onSubmit={submit}>
+    {error && <p role="alert">{error} <button type="button" className="btn sm" onClick={() => {
+      setError(''); setSaved(undefined); setDraft(undefined); setReload(value => value + 1);
+    }}>Recarregar matriz</button></p>}
+    {notice && <p role="status">{notice}</p>}
+    <div className="tw" tabIndex={0} role="region" aria-label="Matriz de permissões">
+      <table className="permissions-matrix">
+        <thead><tr><th scope="col">Ação</th>{columns.map(role => <th key={role} scope="col">{draft.roles[role]}{role === 'superadmin' && <small>Acesso global protegido</small>}</th>)}</tr></thead>
+        {[...new Set(draft.actions.map(action => action.area))].map(area => <tbody key={area}>
+          <tr><th scope="rowgroup" colSpan={columns.length + 1}>{area}</th></tr>
+          {draft.actions.filter(action => action.area === area).map(action => <tr key={action.key}>
+            <th scope="row">{action.label}
+              {action.state === 'pending' && <small>Fluxo por implementar</small>}
+              {action.state === 'fixed' && <small>Permissão reservada</small>}
+            </th>
+            {columns.map(role => <td key={role}><label className="permission-check">
+              <input type="checkbox" aria-label={`${action.label} · ${draft.roles[role]}`}
+                checked={action.allowed[role]} disabled={busy || role === 'superadmin' || action.state === 'fixed'}
+                onChange={event => {
+                  const allowed = event.currentTarget.checked;
+                  setNotice('');
+                  setDraft(current => current && ({ ...current, actions: current.actions.map(row => row.key === action.key
+                    ? { ...row, allowed: { ...row.allowed, [role]: allowed } } : row) }));
+                }} />
+            </label></td>)}
+          </tr>)}
+        </tbody>)}
+      </table>
+    </div>
+    <div className="bar access-controls"><button className="btn pri" disabled={busy || !changes.length}>Guardar</button>
+      <button className="btn" type="button" disabled={busy || !changes.length} onClick={() => {
+        setDraft(saved); setError(''); setNotice('');
+      }}>Cancelar</button></div>
+    {saved.history.length > 0 && <details className="access-editor">
+      <summary>Alterações recentes</summary>
+      <div className="tw" tabIndex={0} role="region" aria-label="Histórico de permissões">
+        <table>
+          <thead><tr><th>Ação</th><th>Perfil</th><th>Alteração</th><th>Por</th><th>Data e hora</th></tr></thead>
+          <tbody>{saved.history.map(entry => <tr key={entry.id}>
+            <td>{saved.actions.find(action => action.key === entry.action)?.label ?? entry.action}</td>
+            <td>{saved.roles[entry.role]}</td><td>{entry.allowed ? 'Concedida' : 'Retirada'}</td>
+            <td>{entry.changed_by}</td>
+            <td><time dateTime={entry.changed_at}>{new Date(entry.changed_at).toLocaleString('pt-PT')}</time></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </details>}
+  </form>;
+}
+
+export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (user: AdminUser) => void }) {
+  const [options, setOptions] = useState<ProjectOptions>();
+  const [selected, setSelected] = useState<AdminUser>();
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [active, setActive] = useState(true);
+  const [project, setProject] = useState('');
+  const [pole, setPole] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadProjectOptions(controller.signal).then(setOptions).catch(error => {
+      if (!controller.signal.aborted) setError(message(error));
+    });
+    return () => controller.abort();
+  }, []);
+
+  function edit(user: AdminUser) {
+    setSelected(user); setAssignments(user.assignments ?? []); setActive(user.active); setError(''); setNotice('');
+  }
+
+  function change(index: number, patch: Partial<Assignment>) {
+    setAssignments(current => current.map((scope, row) => row === index ? { ...scope, ...patch } : scope));
+  }
+
+  async function saveAccess(event: FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await saveUserAccess(selected.id, { active, assignments });
+      onSave(result); setSelected(undefined); setNotice('Acessos guardados.');
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function savePole(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try { setOptions(await saveProjectPole(project, pole)); setNotice('Polo do projeto guardado.'); }
+    catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  const poles = [...new Set([...Object.keys(options?.poles ?? {}), ...(options?.projects.map(item => item.pole).filter(Boolean) ?? [])])].sort();
+  return <section className="access-users">
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {selected && <form className="access-editor" aria-label="Editar acessos" onSubmit={saveAccess}>
+      <h3>Acessos de {selected.display_name}</h3>
+      <label className="access-active"><input type="checkbox" checked={active}
+        onChange={event => setActive(event.currentTarget.checked)} /> Conta ativa</label>
+      {assignments.map((scope, index) => <fieldset key={index} disabled={busy} className="access-assignment">
+        <legend>Atribuição {index + 1}</legend>
+        <label>Perfil<select className="in" aria-label="Perfil" value={scope.role} onChange={event => change(index, emptyScope(event.currentTarget.value as Role))}>
+          {Object.entries(roles).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
+        </select></label>
+        {scope.role === 'technical' && <label>Projeto<select className="in" aria-label="Projeto" required value={scope.project}
+          onChange={event => change(index, { project: event.currentTarget.value })}>
+          <option value="">Escolher projeto</option>
+          {scope.project && !options?.projects.some(item => item.id === scope.project) && <option value={scope.project}>{scope.project}</option>}
+          {options?.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>}
+        {(scope.role === 'production' || scope.role === 'operator') && <>
+          <label>Polo<select className="in" aria-label="Polo" required={scope.role === 'production'} value={scope.pole}
+            onChange={event => change(index, { pole: event.currentTarget.value, ...(!event.currentTarget.value && { sector: '' }) })}>
+            <option value="">Sem polo atribuído</option>
+            {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
+            {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
+          </select></label>
+          <label>Setor<select className="in" aria-label="Setor" required={scope.role === 'operator' && Boolean(scope.pole)}
+            disabled={!scope.pole} value={scope.sector} onChange={event => change(index, { sector: event.currentTarget.value })}>
+            <option value="">{scope.role === 'production' ? 'Todos no polo atribuído' : 'Sem setor atribuído'}</option>
+            {Object.entries(options?.sectors ?? {}).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select></label>
+        </>}
+        <button className="btn sm" type="button" onClick={() => setAssignments(current => current.filter((_, row) => row !== index))}>
+          Remover
+        </button>
+      </fieldset>)}
+      <div className="bar access-controls">
+        <button type="button" className="btn" disabled={busy} onClick={() => setAssignments(current => [...current, emptyScope('operator')])}>
+          Adicionar perfil
+        </button>
+        <button className="btn pri" disabled={busy}>Guardar</button>
+        <button className="btn" type="button" disabled={busy} onClick={() => { setSelected(undefined); setError(''); }}>Cancelar</button>
+      </div>
+    </form>}
+    <div className="tw" tabIndex={0} role="region" aria-label="Lista de utilizadores">
+      <table>
+        <thead><tr><th>Utilizador</th><th>Nome</th><th>Perfis e âmbito</th><th>Estado</th><th>Ações</th></tr></thead>
+        <tbody>{users.map(user => <tr key={user.id}>
+          <td>{user.username}</td><td>{user.display_name}</td>
+          <td>{user.assignments?.length ? <ul className="access-scopes">{user.assignments.map((scope, index) => <li key={index}>
+            {roles[scope.role]}{scope.project && ` · ${options?.projects.find(item => item.id === scope.project)?.name ?? scope.project}`}
+            {scope.pole && ` · ${scope.pole}`}{scope.sector && ` · ${options?.sectors[scope.sector] ?? scope.sector}`}
+            {scope.role === 'operator' && !scope.pole && ' · Sem âmbito'}
+          </li>)}</ul> : 'Sem perfis atribuídos'}</td>
+          <td>{user.active ? 'Ativo' : 'Inativo'}</td>
+          <td><button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
+            aria-label={`Editar acessos de ${user.username}`}>Editar acessos</button></td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <form className="access-editor" aria-label="Polos dos projetos" onSubmit={savePole}>
+      <h3>Polos dos projetos</h3>
+      <p className="muted">Associe um polo a cada loja do piloto antes de atribuir acesso à produção.</p>
+      <div className="bar">
+        <label>Projeto<select className="in" aria-label="Projeto" value={project} required onChange={event => {
+          const value = event.currentTarget.value;
+          setProject(value); setPole(options?.projects.find(item => item.id === value)?.pole ?? '');
+        }}>
+          <option value="">Escolher projeto</option>
+          {options?.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        <label>Identificador do polo<input className="in" list="pilot-poles" value={pole} maxLength={64}
+          onChange={event => setPole(event.currentTarget.value)} pattern="[a-z0-9][a-z0-9\-]{0,63}" placeholder="polo-1" /></label>
+        <datalist id="pilot-poles">{poles.map(item => <option key={item} value={item} />)}</datalist>
+        <button className="btn" disabled={!project || busy}>Guardar polo</button>
+      </div>
+    </form>
+  </section>;
+}
