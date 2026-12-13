@@ -14,6 +14,7 @@ import '@fontsource/ibm-plex-mono/600.css';
 import './styles/lacoste.css';
 import './styles/catalogue.css';
 
+import { ThemeProvider } from './app/theme';
 import { CatalogueApp } from './catalogue/CatalogueApp';
 import { LacosteWorkspace } from './lacoste/LacosteWorkspace';
 
@@ -31,6 +32,8 @@ if (invitationToken !== undefined) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <CatalogueApp Workspace={LacosteWorkspace} invitationToken={invitationToken} />
+    <ThemeProvider>
+      <CatalogueApp Workspace={LacosteWorkspace} invitationToken={invitationToken} />
+    </ThemeProvider>
   </StrictMode>,
 );

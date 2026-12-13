@@ -1,3 +1,5 @@
+import { ThemeSelect } from '../components/ThemeSelect';
+import { BrandLogo } from '../components/BrandLogo';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -221,12 +223,11 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           }}>
           <SidebarIcon expanded={false} />
         </button>
-        <div className="brand"><span className="logo" aria-hidden="true">M6</span>
-          <div className="bt"><span className="sup">Média 6 · Projeto</span><h1>Lacoste</h1></div>
-          <span className="brandlogo"><img src="/lacoste-logo.png" alt="Lacoste" /></span>
-          <span className="sub">Gestão de Projectos</span>
+        <div className="brand"><BrandLogo darkSurface />
+          <div className="bt"><span className="sup">Gestão de</span><h1>Projeto</h1></div>
         </div>
-        <div id="sync" className="sync"><i aria-hidden="true" /><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span></div>
+        <ThemeSelect />
+        <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
       </div></header>
       <nav className="bnav" aria-label="Navegação principal">
         <ModuleLinks activeModule={activeModule} mobile />

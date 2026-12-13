@@ -1,3 +1,5 @@
+import { BrandLogo } from '../components/BrandLogo';
+import { ThemeSelect } from '../components/ThemeSelect';
 import { type ComponentType, useCallback, useEffect, useState } from 'react';
 import {
   ApiError, type Article, type ArticleCard, type ArticleFields, type Identity,
@@ -171,15 +173,14 @@ function Catalogue({ canWrite, onLogout }: { canWrite: boolean; onLogout: () => 
 
   return <>
     <header className="top"><div className="top-in">
-      <div className="brand"><span className="logo" aria-hidden="true">M6</span>
-        <div className="bt"><span className="sup">Média 6 · Projeto</span><h1>Lacoste</h1></div>
-        <span className="brandlogo"><img src="/lacoste-logo.png" alt="Lacoste" /></span>
-        <span className="sub">Gestão de Projectos</span>
+      <div className="brand"><BrandLogo darkSurface />
+        <div className="bt"><span className="sup">Gestão de</span><h1>Projeto</h1></div>
       </div>
       <Navigation />
       <button type="button" className="btn sm data-menu" title="Migração pendente" disabled>Dados</button>
       <button type="button" className="btn sm" disabled={busy} onClick={() => void endSession()}>Terminar sessão</button>
-      <div className="sync ok"><i aria-hidden="true" /><span>Sessão ativa</span></div>
+      <ThemeSelect />
+      <div className="sync ok" role="status"><span>Sessão ativa</span><i aria-hidden="true" /></div>
     </div></header>
     <Navigation mobile />
     <main id="main">

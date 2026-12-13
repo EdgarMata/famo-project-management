@@ -1,3 +1,4 @@
+import { ThemeProvider } from '../app/theme';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,7 +24,7 @@ it('opens an invitation without using it and returns to login after acceptance',
   });
   vi.stubGlobal('fetch', fetchMock);
   const user = userEvent.setup();
-  render(<CatalogueApp invitationToken={token} />);
+  render(<ThemeProvider><CatalogueApp invitationToken={token} /></ThemeProvider>);
   expect(screen.getByRole('heading', { name: 'Aceitar convite para a FAMO' })).toBeVisible();
   expect(fetchMock).not.toHaveBeenCalled();
   await user.type(screen.getByLabelText('Nome de apresentação'), 'Convidado de teste');

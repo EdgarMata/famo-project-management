@@ -1,3 +1,4 @@
+import { ThemeProvider } from '../app/theme';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -15,10 +16,10 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   })));
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   const user = userEvent.setup();
-  render(<LacosteWorkspace
+  render(<ThemeProvider><LacosteWorkspace
     identity={{ can_write_articles: false, is_superadmin: false, user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' } }}
     onLogout={vi.fn()}
-  />);
+  /></ThemeProvider>);
 
   const toggle = screen.getByRole('button', { name: 'Expandir navegação' });
   expect(screen.queryByRole('button', { name: 'Administração' })).not.toBeInTheDocument();
@@ -56,10 +57,10 @@ it('closes the mobile menu after choosing a module and restores focus', async ()
   })));
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   const user = userEvent.setup();
-  render(<LacosteWorkspace
+  render(<ThemeProvider><LacosteWorkspace
     identity={{ can_write_articles: false, is_superadmin: false, user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' } }}
     onLogout={vi.fn()}
-  />);
+  /></ThemeProvider>);
   const opener = screen.getByRole('button', { name: 'Abrir navegação' });
   const dialog = document.querySelector<HTMLDialogElement>('#workspace-mobile-menu')!;
   Object.defineProperties(dialog, {

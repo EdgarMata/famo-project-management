@@ -7,8 +7,25 @@
       name="description"
       content="FAMO — Gestão de Projetos: plataforma interna de gestão de projetos industriais."
     />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="manifest" href="/manifest-v2.webmanifest" />
+    <script>
+      (() => {
+        let preference;
+        try { preference = localStorage.getItem('famo-theme'); } catch {}
+        document.documentElement.dataset.theme = preference === 'light' || preference === 'dark'
+          ? preference
+          : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      })();
+    </script>
+    <style>
+      html { background: #f2f2f2; color-scheme: light; }
+      html[data-theme="dark"] { background: #1c1c1c; color-scheme: dark; }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) { background: #1c1c1c; color-scheme: dark; }
+      }
+    </style>
+    <link rel="icon" type="image/png" sizes="16x16" href="/famo-16-v3.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/famo-32-v3.png" />
+    <link rel="manifest" href="/manifest-v3.webmanifest" />
     <title>FAMO — Gestão de Projetos</title>
   </head>
   <body>

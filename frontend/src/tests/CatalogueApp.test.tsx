@@ -1,3 +1,4 @@
+import { ThemeProvider } from '../app/theme';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -35,7 +36,7 @@ it('abre a Biblioteca após login e termina a sessão através da API', async ()
   });
   vi.stubGlobal('fetch', fetchMock);
 
-  render(<CatalogueApp />);
+  render(<ThemeProvider><CatalogueApp /></ThemeProvider>);
   const submit = await screen.findByRole('button', { name: 'Iniciar sessão' });
   await user.type(screen.getByLabelText('Utilizador'), 'ensaio');
   await user.type(screen.getByLabelText('Palavra-passe'), 'palavra de ensaio');
