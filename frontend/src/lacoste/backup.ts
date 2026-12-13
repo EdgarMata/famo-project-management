@@ -1,4 +1,4 @@
-import { collections, fileUrl, jsonRequest, type Collection, type ExchangeRecord, type Platform, type Snapshot } from './platform';
+import { backupFileUrl, collections, jsonRequest, type Collection, type ExchangeRecord, type Platform, type Snapshot } from './platform';
 import { decodeText, readZip, safeId, zipStored, type ZipEntry } from './zip';
 
 interface BackupRecord extends ExchangeRecord { collection: Collection }
@@ -72,7 +72,7 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   if (!records.length) throw new Error('Não encontrei dados/artigos, dados/lojas, dados/picagens ou dados/envios neste ZIP.');
 
   const [snapshot, available] = await Promise.all([
-    platform.api<Snapshot>('/snapshot'), platform.assets.available(),
+    platform.api<Snapshot>('/backup/snapshot'), platform.assets.available(),
   ]);
   const existing = new Set(collections.flatMap(collection =>
     snapshot.collections[collection].map(record => collection + '/' + record.id)));
@@ -99,7 +99,7 @@ export async function restoreBackup(platform: Platform, backup: Backup, replace:
     if (available.has(file.id) && !replace) continue;
     status('A importar ficheiro ' + (index + 1) + ' de ' + backup.files.length + '…');
     const filename = backup.refs.get(file.id)?.ficheiro || file.entry.name.split('/').pop() || 'Desenho';
-    await platform.assets.upload(new File([await file.entry.bytes()], filename), { id: file.id });
+    await platform.assets.upload(new File([await file.entry.bytes()], filename), { id: file.id, backup: true });
     uploaded++;
   }
   const result = await platform.api<{ written: number; skipped: number }>('/import/docs', {
@@ -111,7 +111,7 @@ export async function restoreBackup(platform: Platform, backup: Backup, replace:
 
 export async function exportBackup(platform: Platform, status: (text: string) => void) {
   status('A preparar a cópia completa…');
-  const snapshot = await platform.api<Snapshot>('/snapshot');
+  const snapshot = await platform.api<Snapshot>('/backup/snapshot');
   const records = collections.flatMap(collection => snapshot.collections[collection].map(row => ({ ...row, collection })));
   const entries: { name: string; bytes: Uint8Array<ArrayBuffer> }[] = [];
   const encoder = new TextEncoder();
@@ -127,7 +127,7 @@ export async function exportBackup(platform: Platform, status: (text: string) =>
   let index = 0;
   for (const [id, info] of refs) {
     status('A recolher ficheiro ' + (++index) + ' de ' + refs.size + '…');
-    const response = platform.checkSession(await fetch(fileUrl(id), { credentials: 'same-origin' }));
+    const response = platform.checkSession(await fetch(backupFileUrl(id), { credentials: 'same-origin' }));
     if (response.status === 404) {
       manifest.push({ ...info, resultado: 'nao_disponivel', erro: 'Ficheiro ausente na cópia importada', caminhoNoZip: null });
       continue;

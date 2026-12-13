@@ -228,7 +228,7 @@ A fundação backend de autenticação reside no módulo `backend/app/modules/id
 
 Em desenvolvimento, o Compose serve a aplicação em `http://127.0.0.1:5173` e a caixa Mailpit em `http://127.0.0.1:8025`. O SMTP de captura é interno e as mensagens ficam na caixa local. Com uma conta superadmin, abra **Administração**, envie um convite a um endereço sintético (por exemplo, no domínio `example.test`) e abra a ligação na caixa Mailpit num perfil sem sessão.
 
-A pessoa convidada escolhe um nome de utilizador disponível e define a sua palavra-passe. A ligação é válida por 24 horas. Só o envio do formulário consome o convite e cria uma conta de perfil normal. Reenviar invalida a ligação anterior. Um endereço já registado nos convites usa a ação **Reenviar**, enquanto um convite aceite fica encerrado.
+A pessoa convidada escolhe um nome de utilizador disponível e define a sua palavra-passe. A ligação é válida por 24 horas. Só o envio do formulário consome o convite e cria uma conta Operador sem âmbito atribuído. Reenviar invalida a ligação anterior. Um endereço já registado nos convites usa a ação **Reenviar**, enquanto um convite aceite fica encerrado.
 
 Para testar falhas no WSL, pare apenas a caixa com `docker compose -p famo stop mailpit` e envie um convite sintético. Confirme **Falha de envio**, volte a iniciar a caixa com `docker compose -p famo start mailpit` e use **Reenviar**. A lista de convites regista a aceitação pelo SMTP, sem confirmação de entrega pelo destinatário.
 
@@ -239,3 +239,19 @@ Na validação real, configure `SMTP_PASSWORD` no ficheiro privado `/opt/famo-pr
 - **Backend (`FAM-011A`, `FAM-011C`, `FAM-013A`):** `Python 3.13.18` (`python:3.13-slim`), `FastAPI 0.165.1`, `SQLAlchemy 2.1.10` (síncrono), `Psycopg 3.3.9`, `Alembic 1.20.1`, `argon2-cffi 25.1.0`, utilizador não-root `famo` (UID `10001`). Endpoints: `/` (identificação), `/health` (liveness), `/ready` (readiness real `SELECT 1`), `/api/v1/auth/{csrf,login,me,logout}`, `/docs` e `/openapi.json` (em dev).
 - **Frontend (`FAM-011B` + `FAM-011C`):** `Node v24.23.0` (`node:24-alpine`), `React 19.3.1`, `TypeScript 5.9.3` (`strict`), `Vite 8.4.1`, `Vitest 5.1.2`, `ESLint 10.16.0`, design tokens `#0e2b22` / `#0e5a43` / `#eef1ee`, fontes locais `IBM Plex Sans` e `IBM Plex Mono` (`@fontsource`, SIL OFL-1.1), temas claro/escuro persistidos em `localStorage` (`famo-theme`).
 - **Limitações conhecidas:** interface frontend de login pendente (`FAM-013B`), RBAC e auditoria persistente pendentes (`FAM-014`), sem módulos de negócio (`M2–M4`), rate limiter de login limitado a processo único, sem proxy Nginx/TLS nem gestão corporativa de segredos ou backups de produção (`FAM-017`/`M5`), validação interativa de HMR em browser real pendente, tempos de build/inicialização em `D:` condicionados por HDD mecânico e espaço livre reduzido em `C:` (ver registo completo de dívida técnica em [`docs/ROADMAP.md`](docs/ROADMAP.md)).
+
+### 9. Permissões do piloto (FAM-006)
+
+- Em **Administração → Utilizadores → Polos dos projetos**, associe o polo à loja do piloto. Em **Editar acessos**, acrescente uma atribuição por projeto, polo ou setor conforme o perfil. Para a produção, o piloto apresenta as operações existentes das lojas que estejam em **Em produção** e tenham polo atribuído.
+- Em **Administração → Permissões**, guarde as alterações à matriz e consulte o autor e a data em **Alterações recentes**. A coluna Superadmin tem acesso global protegido. Os outros perfis usam a matriz e os âmbitos atribuídos. A gestão de acessos e a cópia completa ficam reservadas ao superadmin.
+- O Superadmin usa **Fabrico → Loja → Artigo → Gerir picagens** ou abre a célula do setor. Nas lojas com polo atribuído e em **Em produção**, pode registar, sinalizar, corrigir ou anular picagens. A sinalização, a correção e a anulação exigem motivo. Em **Produção**, selecionar uma loja dá acesso ao CSV de corte elegível, além da lista consolidada e da exportação Excel.
+- O Gabinete Técnico edita os metadados dos artigos em preparação quando todos os projetos que os usam estão no âmbito atribuído. Em **Fabrico**, o operador regista novos componentes ou sinaliza o erro de uma picagem própria. O responsável corrige ou anula com motivo. A exportação em **Produção** usa apenas as linhas de corte autorizadas, em CSV.
+- A validação formal de revisões, a libertação, as prioridades persistidas e o fluxo de bloqueio e retoma aparecem na matriz como fluxos por implementar. A associação do polo usa a loja existente e não executa uma libertação formal.
+
+### 10. Gamas operatórias e polos
+
+Em **Definições → Gamas operatórias**, o Superadmin gere a ordem das operações, os polos elegíveis, as gamas reutilizáveis e as regras por material, orlas, CNC e quantidade do conjunto. Na ficha do artigo, a seleção de uma gama copia os passos para a peça ou o conjunto. Editar o modelo reutilizável não reescreve essas utilizações. Arquive uma gama usada para a retirar de novas escolhas.
+
+A Biblioteca mantém a pré-visualização e permite preencher só as gamas vazias ou confirmar a substituição. A aplicação individual e as importações que já calculavam gamas usam as regras das Definições. A importação direta de listas de corte conserva as gamas explícitas do ficheiro.
+
+Em **Fabrico → Gerir picagens**, escolha o polo da operação quando houver mais de um elegível. Uma operação pendente aparece sem ações de picagem até à atribuição. O polo de um trabalho com picagens fica registado para preservar a localização histórica. Use os filtros por polo e setor em **Fabrico** e **Produção** para consultar as filas. Inicialmente, Montagem e Embalagem admitem os polos 1 e 2. As restantes operações do catálogo inicial destinam-se ao Polo 2.

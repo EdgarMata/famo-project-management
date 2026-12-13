@@ -39,6 +39,8 @@ class AuthMeResponse(BaseModel):
 
     can_write_articles: bool
     is_superadmin: bool
+    access_pending: bool
+    profile_actions: list[str]
     user: AuthenticatedUserResponse
     session: SessionInfoResponse
 

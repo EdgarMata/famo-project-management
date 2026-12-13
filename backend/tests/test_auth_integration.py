@@ -31,6 +31,10 @@ from app.main import create_app
 from app.modules.identity.csrf import CSRF_HEADER_NAME
 from app.modules.identity.dependencies import get_current_user
 from app.modules.identity.models import AuthSession, UserAccount, UserInvitation
+from app.modules.identity.permissions import PermissionChange, ProjectPole, RolePermission
+from app.modules.lacoste.models import OperationalRecord
+from app.modules.lacoste.pilot import MarkEvent
+from app.modules.lacoste.routing_config import OperationPole, Routing, RoutingSettings
 from app.modules.identity.password import PasswordService
 from app.modules.identity.rate_limit import LoginRateLimiter
 from app.modules.identity.security import digest_opaque_token
@@ -101,6 +105,9 @@ def auth_engine(auth_settings: Settings) -> Iterator[Engine]:
     finally:
         # Clean test rows between test cases using least-privilege runtime role
         with engine.begin() as conn:
+            conn.execute(delete(OperationPole))
+            conn.execute(delete(MarkEvent))
+            conn.execute(delete(PermissionChange))
             conn.execute(delete(AuthSession))
             conn.execute(delete(UserInvitation))
             conn.execute(delete(UserAccount))
@@ -750,6 +757,11 @@ def test_catalogue_permissions_and_persistent_document(
 
         sign_in("reader")
         assert client.get(admin_url).status_code == 403
+        assert client.get("/api/v1/articles").json() == []
+        assert client.get(article_url).status_code == 403
+        assert client.get(document_url).status_code == 403
+
+        sign_in("superadmin")
         cards = client.get("/api/v1/articles").json()
         assert len(cards) == 1
         assert cards[0]["component_count"] == 2
@@ -766,7 +778,6 @@ def test_catalogue_permissions_and_persistent_document(
         wrong_article = f"/api/v1/articles/{uuid4()}/documents/{drawing['id']}"
         assert client.get(wrong_article).status_code == 404
 
-        sign_in("superadmin")
         result = client.get(admin_url)
         assert result.status_code == 200
         assert {account["username"] for account in result.json()} == {"reader", "superadmin"}
@@ -827,8 +838,8 @@ def test_catalogue_article_writes_preserve_shared_drawings(
 
         assert client.post(api, json=fields).status_code == 401
         reader = sign_in("reader")
-        assert client.get(source_path).status_code == 200
-        assert client.get(document_path).content.startswith(b"%PDF-")
+        assert client.get(source_path).status_code == 403
+        assert client.get(document_path).status_code == 403
         assert client.post(api, json=fields, headers=reader).status_code == 403
         assert client.put(source_path, json=fields, headers=reader).status_code == 403
         assert client.post(f"{source_path}/duplicate", json=fields, headers=reader).status_code == 403
@@ -931,7 +942,7 @@ def test_drawing_upload_association_order_permissions_and_shared_removal(
 
         assert client.get(fixture_pdf).status_code == 401
         reader = sign_in("reader")
-        assert client.get(fixture_pdf).content.startswith(b"%PDF-")
+        assert client.get(fixture_pdf).status_code == 403
         assert client.post(
             documents_url, params={"kind": "general"}, content=file_data,
             headers={**reader, "X-File-Name": "Ensaio.pdf"},
@@ -1118,7 +1129,9 @@ def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_row
         assert client.get(base + "/assets/" + asset).content == pdf
 
         reader = sign_in("reader")
-        assert client.get(base + "/assets/" + asset).status_code == 200
+        assert client.get(base + "/assets/" + asset).status_code == 403
+        assert client.get(base + "/snapshot").status_code == 403
+        assert client.get(base + "/backup/snapshot").status_code == 403
         assert client.delete(base + "/docs/lojas/" + shop, headers=reader).status_code == 403
         assert client.post(base + "/import/docs", json={"records": records}, headers=reader).status_code == 403
         admin = sign_in("superadmin")
@@ -1215,6 +1228,9 @@ def test_invitation_admin_delivery_and_normal_account(
     session = _invitation_login(invited, "novo.convite", new_password)
     assert session.status_code == 200
     assert session.json()["is_superadmin"] is False
+    assert session.json()["access_pending"] is True
+    listed = next(user for user in admin.get("/api/v1/admin/users").json() if user["username"] == "novo.convite")
+    assert listed["assignments"] == [{"role": "operator", "project": "", "pole": "", "sector": ""}]
     assert invited.get("/api/v1/admin/users").status_code == 403
     assert invited.get(base).status_code == 403
     assert invited.post(base, headers=_invitation_headers(invited), json={"email": "outra@example.test"}).status_code == 403
@@ -1276,3 +1292,332 @@ def test_invitation_has_one_winner_with_concurrent_acceptance(
         assert sorted(pool.map(accept, ("concorrente.a", "concorrente.b"))) == [200, 410]
     with create_session_factory(auth_engine)() as db:
         assert len(list(db.scalars(select(UserAccount).where(UserAccount.username.like("concorrente.%"))))) == 1
+
+
+def test_pilot_scopes_permissions_and_mark_regularization(
+    auth_engine: Engine, auth_settings: Settings, invitation_mailbox: list[EmailMessage], tmp_path,
+) -> None:
+    settings = auth_settings.model_copy(update={"invite_mail_mode": "capture", "document_storage_path": str(tmp_path)})
+    admin_password, operator_password, manager_password = (uuid4().hex for _ in range(3))
+    admin_user = _seed_user(auth_engine, settings, username="admin.piloto", password=admin_password, is_superadmin=True)
+    manager_user = _seed_user(auth_engine, settings, username="responsavel.piloto", password=manager_password)
+    app = create_app(settings)
+    admin, operator, manager = (TestClient(app) for _ in range(3))
+    api, admin_api = "/api/v1", "/api/v1/admin"
+    work_url = api + "/pilot/work"
+    assert _invitation_login(admin, "admin.piloto", admin_password).status_code == 200
+    assert _invitation_login(manager, "responsavel.piloto", manager_password).status_code == 200
+    assert admin.post(admin_api + "/invitations", headers=_invitation_headers(admin),
+                      json={"email": "piloto@example.test"}).status_code == 201
+    token = _invitation_token(invitation_mailbox[0])
+    payload = _accepted_payload(token, "operador.piloto", operator_password)
+    assert operator.post(api + "/auth/invitations/accept", headers=_invitation_headers(operator), json=payload).status_code == 200
+    login = _invitation_login(operator, "operador.piloto", operator_password)
+    assert login.status_code == 200 and login.json()["access_pending"] is True
+    operator_id = login.json()["user"]["id"]
+    assert operator.get(work_url).json() == {"projects": [], "awaiting_scope": True}
+
+    def assign(user_id, scopes: list[dict], active: bool = True):
+        return admin.put(f"{admin_api}/users/{user_id}/access", headers=_invitation_headers(admin),
+                         json={"active": active, "assignments": scopes})
+
+    def mark(client: TestClient, project: str, sector: str, action: str, components: list[str] | None = None,
+             reason: str = "", version: str = ""):
+        return client.post(f"{api}/pilot/projects/{project}/items/item-piloto/marks/{sector}",
+                           headers=_invitation_headers(client),
+                           json={"action": action, "components": components or [], "reason": reason, "version": version})
+
+    assert assign(admin_user.id, [], active=False).status_code == 409
+    assert assign(admin_user.id, [{"role": "operator"}]).status_code == 409
+    assert assign(operator_id, [{"role": "operator", "pole": "polo-2"}]).status_code == 422
+    assert assign(operator_id, [{"role": "superadmin", "project": "outro"}]).status_code == 422
+    assert operator.put(admin_api + "/permissions", headers=_invitation_headers(operator), json={"changes": []}).status_code == 403
+
+    projects = {"piloto-a": ("polo-2", "Em produção"), "piloto-b": ("polo-1", "Em produção"),
+                "piloto-tecnico": ("", "Em preparação")}
+    articles = []
+    config = admin.get(api + "/routing/settings").json()
+    assert [row["poles"] for row in config["operations"] if row["id"] in {"montagem", "embalagem"}] == [
+        ["polo-1", "polo-2"], ["polo-1", "polo-2"],
+    ]
+    assert [row["poles"] for row in config["operations"] if row["id"] == "corte"] == [["polo-2"]]
+    try:
+        # Exercise existing role restrictions with one cut operation in each polo.
+        settings_update = json.loads(json.dumps(config))
+        next(row for row in settings_update["operations"] if row["id"] == "corte")["poles"].append("polo-1")
+        assert admin.put(api + "/routing/settings", headers=_invitation_headers(admin),
+                         json=settings_update).status_code == 200
+        for i, (project, (pole, state)) in enumerate(projects.items()):
+            article, asset = f"artigo-{project}", f"desenho-{project}"
+            articles.append(article)
+            assert admin.put(api + "/lacoste/assets/" + asset, headers={
+                **_invitation_headers(admin), "X-File-Name": f"{asset}.pdf",
+            }, content=b"%PDF-1.4\n% synthetic fixture\n%%EOF").status_code == 200
+            assert admin.put(api + "/lacoste/docs/artigos/" + article, headers=_invitation_headers(admin), json={
+                "ref": f"PILOTO-REF-{i}", "nome": f"Artigo {i}",
+                "codigos": [
+                    {"uid": "c1", "peca": "Peça de corte", "processo": ["corte"], "qtd": 2},
+                    {"uid": "m1", "peca": "Peça de montagem", "processo": ["montagem"], "qtd": 1},
+                ],
+                "processoArtigo": ["montagem", "embalagem"],
+                "desenhosGerais": [{"id": asset, "nome": f"{asset}.pdf", "tipo": "pdf"}],
+            }).status_code == 204
+            assert admin.put(api + "/lacoste/docs/lojas/" + project, headers=_invitation_headers(admin), json={
+                "nome": project, "estado": state,
+                "itens": [{"uid": "item-piloto", "artigoId": article, "qtd": 1}],
+            }).status_code == 204
+            if pole:
+                assert admin.put(f"{admin_api}/projects/{project}/pole", headers=_invitation_headers(admin),
+                                 json={"pole": pole}).status_code == 200
+                operation_base = f"{api}/pilot/projects/{project}/items/item-piloto/operations"
+                assert mark(admin, project, "montagem", "record", ["m1"]).status_code == 403
+                pending = admin.get(f"{api}/pilot/projects/{project}/items/item-piloto/marks").json()
+                assert next(op for op in pending if op["sector"] == "montagem")["pole"] is None
+                assert not next(op for op in pending if op["sector"] == "embalagem")["can_record"]
+                for sector, assigned in (("corte", pole), ("montagem", "polo-1"), ("embalagem", "polo-2")):
+                    assert admin.put(f"{operation_base}/{sector}/pole", headers=_invitation_headers(admin),
+                                     json={"pole": assigned}).status_code == 204
+
+        assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 403
+        assert operator.get(api + "/lacoste/assets/desenho-piloto-a").status_code == 403
+        assert assign(operator_id, [
+            {"role": "operator", "pole": "polo-2", "sector": "corte"},
+            {"role": "technical", "project": "piloto-tecnico"},
+        ]).status_code == 200
+        assert operator.get(api + "/auth/me").json()["access_pending"] is False
+        scoped = operator.get(work_url).json()
+        assert {project["id"] for project in scoped["projects"]} == {"piloto-a", "piloto-tecnico"}
+        project_a = next(project for project in scoped["projects"] if project["id"] == "piloto-a")
+        item_a = project_a["items"][0]
+        article_a = item_a["article_id"]
+        operations = item_a["operations"]
+        assert [(operation["sector"], operation["components"]) for operation in operations] == [
+            ("corte", [{"id": "c1", "name": "Peça de corte"}]),
+        ]
+        assert not item_a["editable"]
+        assert operator.get(api + "/articles/" + article_a).status_code == 403
+        assert operator.get(api + "/lacoste/assets/desenho-piloto-a").status_code == 200
+        assert operator.get(api + "/lacoste/assets/desenho-piloto-b").status_code == 403
+        assert operator.get(api + f"/articles/{article_a}/documents/{item_a['drawings'][0]['id']}").status_code == 200
+        assert operator.get(api + "/lacoste/assets").status_code == 403
+        assert operator.get(api + "/lacoste/backup/snapshot").status_code == 403
+        typed_article = operator.get(api + "/articles").json()
+        assert [row["reference"] for row in typed_article] == ["PILOTO-REF-2"]
+        fields = {"reference": "PILOTO-REF-2", "name": "Dados técnicos revistos", "description": "Teste",
+                  "category": "", "dimensions": "12 × 34"}
+        assert operator.put(api + "/articles/" + typed_article[0]["id"], headers=_invitation_headers(operator),
+                            json=fields).status_code == 200
+        assert mark(operator, "piloto-b", "corte", "record", ["c1"]).status_code == 403
+        assert mark(operator, "piloto-a", "montagem", "record", ["m1"]).status_code == 403
+        assert mark(operator, "piloto-a", "corte", "record", ["m1"]).status_code == 422
+        assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 204
+        version = operator.get(work_url).json()["projects"][0]["items"][0]["operations"][0]["version"]
+        assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 409
+        assert mark(operator, "piloto-a", "corte", "correct", reason="Ajuste", version=version).status_code == 403
+        assert mark(operator, "piloto-a", "corte", "flag", reason="Peça trocada", version=version).status_code == 204
+
+        assert assign(manager_user.id, [{"role": "production", "pole": "polo-1"}]).status_code == 200
+        pool_a = next(project for project in manager.get(work_url).json()["projects"] if project["id"] == "piloto-a")
+        assert [(op["sector"], op["pole"]) for op in pool_a["items"][0]["operations"]] == [("montagem", "polo-1")]
+        assert mark(manager, "piloto-a", "corte", "correct", reason="Fora do polo").status_code == 403
+        assert assign(manager_user.id, [{"role": "production", "pole": "polo-2", "sector": "montagem"}]).status_code == 200
+        assert mark(manager, "piloto-a", "corte", "correct", reason="Fora do setor").status_code == 403
+        export_url = api + "/pilot/projects/piloto-a/cut-list"
+        assert manager.get(export_url).status_code == 403
+        assert assign(manager_user.id, [{"role": "production", "pole": "polo-2"}]).status_code == 200
+        pool_b = next(project for project in manager.get(work_url).json()["projects"] if project["id"] == "piloto-a")
+        assert [(op["sector"], op["pole"]) for op in pool_b["items"][0]["operations"]] == [
+            ("corte", "polo-2"), ("embalagem", "polo-2"),
+        ]
+        assert manager.get(export_url).status_code == 200
+        assert "Peça de corte" in manager.get(export_url).text and "Peça de montagem" not in manager.get(export_url).text
+        assert operator.get(export_url).status_code == 403
+        current = manager.get(work_url).json()["projects"][0]["items"][0]["operations"][0]
+        assert current["flagged"] and current["flag_reason"] == "Peça trocada"
+        assert mark(manager, "piloto-a", "corte", "correct", version=current["version"]).status_code == 422
+        assert mark(manager, "piloto-a", "corte", "correct", reason="Anulada após verificação",
+                    version=current["version"]).status_code == 204
+        assert admin.put(api + "/lacoste/docs/picagens/piloto-a~item-piloto~corte",
+                         headers=_invitation_headers(admin), json={}).status_code == 403
+
+        def change(action: str, role: str, previous: bool, allowed: bool):
+            return admin.put(admin_api + "/permissions", headers=_invitation_headers(admin),
+                             json={"changes": [{"action": action, "role": role, "previous": previous, "allowed": allowed}]})
+
+        assert change("access.manage", "superadmin", True, False).status_code == 403
+        assert change("marks.record", "operator", True, False).status_code == 200
+        assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 403
+        assert change("marks.record", "operator", True, False).status_code == 409
+        assert change("drawings.read", "operator", True, False).status_code == 200
+        assert operator.get(api + "/lacoste/assets/desenho-piloto-a").status_code == 403
+        with create_session_factory(auth_engine)() as db:
+            audit = list(db.scalars(select(PermissionChange)))
+            assert len(audit) == 2 and all(row.changed_by == admin_user.id and row.changed_at for row in audit)
+            assert {row.action: row.reason for row in db.scalars(select(MarkEvent))} == {
+                "record": "", "flag": "Peça trocada", "annul": "Anulada após verificação",
+            }
+        # Legacy matrix values cannot remove global access from the existing Superadmin.
+        with auth_engine.begin() as conn:
+            conn.execute(RolePermission.__table__.update().where(
+                RolePermission.role == "superadmin", RolePermission.action == "marks.record",
+            ).values(allowed=False))
+        matrix = admin.get(admin_api + "/permissions").json()
+        assert all(cell["allowed"]["superadmin"] for cell in matrix["actions"])
+        assert change("work.read", "superadmin", True, False).status_code == 403
+        assert change("cut.export", "superadmin", True, False).status_code == 403
+        registered = admin.get(admin_api + "/users").json()
+        assert next(row for row in registered if row["id"] == str(admin_user.id))["assignments"] == [
+            {"role": "superadmin", "project": "", "pole": "", "sector": ""},
+        ]
+        for project, sector, component in (("piloto-a", "corte", "c1"), ("piloto-b", "montagem", "m1")):
+            path = api + f"/pilot/projects/{project}/items/item-piloto/marks"
+
+            def operation():
+                listed = admin.get(path)
+                assert listed.status_code == 200
+                return next(row for row in listed.json() if row["sector"] == sector)
+
+            assert admin.get(api + f"/lacoste/assets/desenho-{project}").status_code == 200
+            assert admin.get(api + f"/pilot/projects/{project}/cut-list").status_code == 200
+            assert operation()["can_record"] and operation()["can_correct"]
+            assert mark(admin, project, sector, "record", [component], version=operation()["version"]).status_code == 204
+            assert mark(admin, project, sector, "correct", [component], version=operation()["version"]).status_code == 422
+            assert mark(admin, project, sector, "flag", reason="Verificar picagem",
+                        version=operation()["version"]).status_code == 204
+            assert mark(admin, project, sector, "correct", [component], reason="Picagem verificada",
+                        version=operation()["version"]).status_code == 204
+            assert mark(admin, project, sector, "annul", reason="Anulação autorizada",
+                        version=operation()["version"]).status_code == 204
+            assert operation()["completed"] == []
+        assert operator.get(api + "/pilot/projects/piloto-b/items/item-piloto/marks").status_code == 403
+
+        # A full shipment still completes eligible components and undo preserves manual marks.
+        marks_path = api + "/pilot/projects/piloto-b/items/item-piloto/marks"
+        corte = next(row for row in admin.get(marks_path).json() if row["sector"] == "corte")
+        assert mark(admin, "piloto-b", "corte", "record", ["c1"], version=corte["version"]).status_code == 204
+        shipment = {"lojaId": "piloto-b", "itemUid": "item-piloto", "artigoId": "artigo-piloto-b", "qtd": 1}
+        base = api + "/lacoste/docs/envios/"
+        for client, expected in ((operator, 403), (admin, 204), (admin, 204)):
+            assert client.put(base + "pilot-admin-shipment", headers=_invitation_headers(client),
+                              json=shipment).status_code == expected
+        assert admin.put(base + "excess-shipment", headers=_invitation_headers(admin),
+                         json=shipment).status_code == 422
+        assert next(row for row in admin.get(marks_path).json() if row["sector"] == "montagem")["completed"] == ["m1", "__art"]
+        assert admin.put(base + "pilot-admin-reversal", headers=_invitation_headers(admin),
+                         json=shipment | {"qtd": -1, "tipo": "anulacao"}).status_code == 204
+        completed = {row["sector"]: row["completed"] for row in admin.get(marks_path).json()}
+        assert completed == {"corte": ["c1"], "montagem": [], "embalagem": []}
+        with create_session_factory(auth_engine)() as db:
+            audit = list(db.scalars(select(MarkEvent).where(MarkEvent.actor_id == admin_user.id)))
+            assert {"record", "flag", "correct", "annul", "shipment", "shipment_undo"} == {row.action for row in audit}
+            assert all(row.reason for row in audit if row.action != "record")
+    finally:
+        with auth_engine.begin() as conn:
+            conn.execute(RoutingSettings.__table__.update().values(
+                revision=config["revision"], data={key: value for key, value in config.items() if key != "revision"},
+            ))
+            conn.execute(delete(OperationPole).where(OperationPole.project.in_(projects)))
+            conn.execute(delete(ProjectPole).where(ProjectPole.project.in_(projects)))
+            conn.execute(delete(OperationalRecord).where(OperationalRecord.id.in_([
+                *projects, "piloto-a~item-piloto~corte", "piloto-b~item-piloto~corte", "piloto-b~item-piloto~montagem",
+                "pilot-admin-shipment", "pilot-admin-reversal", "piloto-b~item-piloto~embalagem",
+            ])))
+            for action in ("marks.record", "drawings.read"):
+                conn.execute(RolePermission.__table__.update().where(
+                    RolePermission.role == "operator", RolePermission.action == action,
+                ).values(allowed=True))
+            conn.execute(RolePermission.__table__.update().where(
+                RolePermission.role == "superadmin", RolePermission.action == "marks.record",
+            ).values(allowed=True))
+        for article in articles:
+            assert admin.delete(f"{api}/lacoste/docs/artigos/{article}", headers=_invitation_headers(admin)).status_code == 204
+
+
+def test_pilot_concurrent_admin_removal_keeps_one_active_superadmin(
+    auth_engine: Engine, auth_settings: Settings,
+) -> None:
+    password = uuid4().hex
+    accounts = [_seed_user(auth_engine, auth_settings, username=name, password=password, is_superadmin=True)
+                for name in ("admin.piloto.a", "admin.piloto.b")]
+    app = create_app(auth_settings)
+    clients = [TestClient(app), TestClient(app)]
+    for client, user in zip(clients, accounts, strict=True):
+        assert _invitation_login(client, user.username, password).status_code == 200
+    start = Barrier(2)
+
+    def deactivate(index: int) -> int:
+        client = clients[index]
+        headers = _invitation_headers(client)
+        start.wait(timeout=10)
+        return client.put(f"/api/v1/admin/users/{accounts[index].id}/access", headers=headers,
+                          json={"active": False, "assignments": []}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(deactivate, range(2))) == [200, 409]
+    with create_session_factory(auth_engine)() as db:
+        assert len(list(db.scalars(select(UserAccount).where(UserAccount.active, UserAccount.is_superadmin)))) == 1
+
+
+def test_routing_settings_template_lifecycle_and_permissions(auth_engine: Engine, auth_settings: Settings) -> None:
+    password = uuid4().hex
+    _seed_user(auth_engine, auth_settings, username="admin.gamas", password=password, is_superadmin=True)
+    _seed_user(auth_engine, auth_settings, username="operador.gamas", password=password)
+    app = create_app(auth_settings)
+    admin, regular = TestClient(app), TestClient(app)
+    assert _invitation_login(admin, "admin.gamas", password).status_code == 200
+    assert _invitation_login(regular, "operador.gamas", password).status_code == 200
+    base = "/api/v1/routing/settings"
+    doc = "/api/v1/lacoste/docs/artigos/gama-ensaio"
+    original = admin.get(base).json()
+    assert regular.get(base).status_code == 403
+    assert regular.put(base, headers=_invitation_headers(regular), json=original).status_code == 403
+    assert admin.put(base, json=original).status_code == 403
+
+    def save(settings):
+        return admin.put(base, headers=_invitation_headers(admin), json=settings)
+
+    try:
+        config = json.loads(json.dumps(original))
+        config["templates"] = [
+            {"id": "gama-a", "name": "Gama A", "active": True, "steps": ["corte", "orlagem"]},
+            {"id": "gama-b", "name": "Gama B", "active": True, "steps": ["folha"]},
+        ]
+        created = save(config)
+        assert created.status_code == 200
+        assert save(config).status_code == 409
+        config = created.json()
+        config["templates"][0]["name"] = "Gama A revista"
+        config["rules"]["edges"] = ["orlagem", "polimento"]
+        next(operation for operation in config["operations"] if operation["id"] == "embalagem")["poles"] = ["polo-2"]
+        config = save(config).json()
+        with create_session_factory(auth_engine)() as db:
+            routing = Routing(db)
+            assert routing.eligible("embalagem") == ["polo-2"]
+            assert routing.pole_for("projeto-sintetico", "item", "embalagem") is None
+            assert routing.pole_for("projeto-sintetico", "item", "corte") == "polo-2"
+        assert config["templates"][0]["name"] == "Gama A revista"
+        assert config["rules"]["edges"] == ["orlagem", "polimento"]
+        payload = {"ref": "GAMA-ENSAIO", "nome": "Artigo sintético", "codigos": [
+            {"uid": "peca-estavel", "peca": "Peça sintética", "processo": ["corte", "orlagem"], "gamaId": "gama-a"},
+        ]}
+        assert admin.put(doc, headers=_invitation_headers(admin), json=payload).status_code == 204
+        config["templates"].pop(1)
+        config = save(config).json()
+        assert len(config["templates"]) == 1
+        attempt = save(config | {"templates": []})
+        assert attempt.status_code == 409 and attempt.json()["error"]["code"] == "template_in_use"
+        config["templates"][0]["active"] = False
+        config = save(config).json()
+        assert not config["templates"][0]["active"]
+        assert admin.put(doc, headers=_invitation_headers(admin), json=payload).status_code == 204
+        assert admin.put(doc + "-nova", headers=_invitation_headers(admin),
+                         json=payload | {"ref": "GAMA-NOVA"}).status_code == 422
+        article = next(row["data"] for row in admin.get("/api/v1/lacoste/snapshot").json()["collections"]["artigos"]
+                       if row["id"] == "gama-ensaio")
+        assert article["codigos"] == payload["codigos"]
+    finally:
+        assert admin.delete(doc, headers=_invitation_headers(admin)).status_code == 204
+        with auth_engine.begin() as conn:
+            conn.execute(RoutingSettings.__table__.update().values(
+                revision=original["revision"], data={key: value for key, value in original.items() if key != "revision"},
+            ))

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.modules.catalog.models import Article, Blob, Component, Document, Material
 from app.modules.lacoste.contract import check_id, internal_id
+from app.modules.lacoste.routing_config import validate_templates
 
 DIMENSIONS = {
     "cf": "final_length", "lf": "final_width", "ef": "final_thickness",
@@ -86,7 +87,8 @@ def _piece_key(value: object) -> str:
     return re.sub(r"[^A-Z0-9]", "", re.sub(r"\.[A-Z0-9]{2,4}$", "", code))
 
 
-def _project_components(db: Session, article: Article, rows: list[dict]) -> dict[str, list[UUID]]:
+def _project_components(db: Session, article: Article, rows: list[dict],
+                        previous_ids: dict[str, UUID]) -> dict[str, list[UUID]]:
     materials = {}
     codes: dict[str, list[UUID]] = {}
     used_ids: set[UUID] = set()
@@ -104,7 +106,8 @@ def _project_components(db: Session, article: Article, rows: list[dict]) -> dict
                 db.flush()
             materials[material_name] = material_id
 
-        component_id = internal_id("component", str(row.get("uid") or f"linha-{position}"))
+        external_id = str(row.get("uid") or f"r{position}")
+        component_id = previous_ids.get(external_id) or internal_id("component", str(row.get("uid") or f"linha-{position}"))
         if component_id in used_ids:
             component_id = internal_id("component", f"{component_id}:{position}")
         used_ids.add(component_id)
@@ -157,6 +160,14 @@ def write_article(db: Session, key: str, data: dict, *, replace: bool) -> bool:
     article = find_article(db, key, lock=True)
     if article is not None and not replace:
         return False
+    previous = (article.lacoste_data or {}) if article is not None else {}
+    validate_templates(db, data, previous)
+    previous_rows = previous.get("codigos", [])
+    previous_ids = {
+        str((previous_rows[row.position].get("uid") or f"r{row.position}")
+            if row.position < len(previous_rows) else row.id): row.id
+        for row in article.components
+    } if article is not None else {}
 
     supplied_reference = str(data.get("ref") or "").strip()
     reference = supplied_reference or f"SEM-REF-{internal_id('article', key)}"
@@ -188,7 +199,7 @@ def write_article(db: Session, key: str, data: dict, *, replace: bool) -> bool:
     db.flush()
     db.execute(delete(Document).where(Document.article_id == article.id))
     db.execute(delete(Component).where(Component.article_id == article.id))
-    codes = _project_components(db, article, _records(data, "codigos"))
+    codes = _project_components(db, article, _records(data, "codigos"), previous_ids)
     _replace_links(db, article, data, codes)
     db.flush()
     return True

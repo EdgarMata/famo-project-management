@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import Depends, Request, status
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -10,6 +11,7 @@ from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.identity.csrf import validate_csrf_request
 from app.modules.identity.models import AuthSession, UserAccount
+from app.modules.identity.permissions import Access, forbidden
 from app.modules.identity.service import resolve_active_session
 
 logger = logging.getLogger("app.auth")
@@ -93,3 +95,16 @@ def require_superadmin(user: UserAccount = Depends(get_current_user)) -> UserAcc
             message="É necessária permissão de administrador.",
         )
     return user
+
+
+def get_access(
+    request: Request,
+    user: UserAccount = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> Access:
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        db.execute(text("SELECT pg_advisory_xact_lock_shared(16001206)"))
+        db.refresh(user)
+        if not user.active:
+            raise forbidden()
+    return Access(db, user)

@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.session import get_db_session
+from app.modules.identity import access_admin
+from app.modules.identity.permissions import Assignment, assignment_list
 from app.modules.identity.dependencies import get_app_settings, require_csrf, require_superadmin
 from app.modules.identity.invitations import (
     InvitationResponse,
@@ -27,12 +29,54 @@ router = APIRouter(
 
 class AdminUserResponse(AuthenticatedUserResponse):
     is_superadmin: bool
+    assignments: list[Assignment]
+
+
+def describe_user(db: Session, user: UserAccount) -> AdminUserResponse:
+    return AdminUserResponse(
+        **AuthenticatedUserResponse.model_validate(user, from_attributes=True).model_dump(),
+        is_superadmin=user.is_superadmin, assignments=assignment_list(db, user),
+    )
 
 
 @router.get("/users", response_model=list[AdminUserResponse])
-def list_users(response: Response, db: Session = Depends(get_db_session)) -> list[UserAccount]:
+def list_users(response: Response, db: Session = Depends(get_db_session)) -> list[AdminUserResponse]:
     response.headers["Cache-Control"] = "private, no-store"
-    return list(db.scalars(select(UserAccount).order_by(UserAccount.username)))
+    return [describe_user(db, user) for user in db.scalars(select(UserAccount).order_by(UserAccount.username))]
+
+
+@router.get("/permissions")
+def get_permissions(response: Response, db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return access_admin.matrix(db)
+
+
+@router.put("/permissions", dependencies=[Depends(require_csrf)])
+def save_permissions(payload: access_admin.MatrixUpdate, response: Response,
+                     actor: UserAccount = Depends(require_superadmin), db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return access_admin.update_matrix(db, actor, payload)
+
+
+@router.get("/projects")
+def get_projects(response: Response, db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return access_admin.projects(db)
+
+
+@router.put("/projects/{project}/pole", dependencies=[Depends(require_csrf)])
+def save_pole(project: str, payload: access_admin.PoleUpdate, response: Response,
+              actor: UserAccount = Depends(require_superadmin), db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return access_admin.update_project_pole(db, actor, project, payload)
+
+
+@router.put("/users/{user_id}/access", response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])
+def save_user_access(user_id: UUID, payload: access_admin.UserAccessUpdate, response: Response,
+                     actor: UserAccount = Depends(require_superadmin),
+                     db: Session = Depends(get_db_session)) -> AdminUserResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    return describe_user(db, access_admin.update_user_access(db, actor, user_id, payload))
 
 
 @router.get("/invitations", response_model=list[InvitationResponse])

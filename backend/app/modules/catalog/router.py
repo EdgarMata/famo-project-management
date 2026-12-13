@@ -1,4 +1,4 @@
-"""Catalogue endpoints protected by session, with superadmin-only writes."""
+"""Catalogue endpoints protected by session, with live authorization."""
 
 from pathlib import Path
 from urllib.parse import unquote
@@ -17,24 +17,33 @@ from app.modules.catalog import drawings, service
 from app.modules.catalog.models import Article, Blob, Document
 from app.modules.catalog.schemas import ArticleCard, ArticleRead, ArticleWrite, DocumentRead, DrawingName
 from app.modules.catalog.storage import MAX_DRAWING_BYTES
+from app.modules.identity.permissions import Access, forbidden
+from app.modules.lacoste.service import lock_workspace
 from app.modules.identity.dependencies import (
-    get_app_settings, get_current_user, require_csrf, require_superadmin,
+    get_access, get_app_settings, get_current_user, require_csrf,
 )
 
 router = APIRouter(
     prefix="/articles", tags=["catalogue"], dependencies=[Depends(get_current_user)]
 )
-editor_only = [Depends(require_superadmin), Depends(require_csrf)]
+def require_global_editor(access: Access = Depends(get_access)) -> None:
+    if not all(access.global_action(action) for action in ("technical.edit", "work.read", "drawings.read")):
+        raise forbidden()
+
+
+editor_only = [Depends(require_global_editor), Depends(require_csrf)]
 private_headers = {"Cache-Control": "private, no-store"}
 
 
 @router.get("", response_model=list[ArticleCard])
-def list_articles(response: Response, db: Session = Depends(get_db_session)) -> list[ArticleCard]:
+def list_articles(response: Response, db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> list[ArticleCard]:
     response.headers.update(private_headers)
-    articles = db.scalars(service.article_query().order_by(Article.reference))
+    query = service.article_query().order_by(Article.reference)
+    allowed = access.catalogue_ids("work.read")
+    articles = db.scalars(query if allowed is None else query.where(Article.id.in_(allowed)))
     result = []
     for article in articles:
-        thumbnail = next((doc for doc in article.documents if doc.kind != "component"), None)
+        thumbnail = next((doc for doc in article.documents if doc.kind != "component" and access.drawing_allowed(doc)), None)
         result.append(ArticleCard(
             id=article.id,
             reference=article.reference,
@@ -49,19 +58,29 @@ def list_articles(response: Response, db: Session = Depends(get_db_session)) -> 
 
 
 @router.get("/categories")
-def list_categories(response: Response, db: Session = Depends(get_db_session)) -> list[str]:
+def list_categories(response: Response, db: Session = Depends(get_db_session),
+                    access: Access = Depends(get_access)) -> list[str]:
     response.headers.update(private_headers)
-    return list(
-        db.scalars(select(Article.category).where(Article.category != "").distinct().order_by(Article.category))
-    )
+    query = select(Article.category).where(Article.category != "").distinct().order_by(Article.category)
+    allowed = access.catalogue_ids("work.read")
+    return list(db.scalars(query if allowed is None else query.where(Article.id.in_(allowed))))
+
+
+def visible_article(db: Session, access: Access, article_id: UUID) -> ArticleRead:
+    allowed = access.catalogue_ids("work.read")
+    if allowed is not None and article_id not in allowed:
+        raise forbidden()
+    article = service.find_article(db, article_id)
+    return ArticleRead.model_validate(article).model_copy(update={
+        "documents": [DocumentRead.model_validate(doc) for doc in article.documents if access.drawing_allowed(doc)],
+    })
 
 
 @router.get("/{article_id}", response_model=ArticleRead)
-def get_article(
-    article_id: UUID, response: Response, db: Session = Depends(get_db_session)
-) -> ArticleRead:
+def get_article(article_id: UUID, response: Response, db: Session = Depends(get_db_session),
+                access: Access = Depends(get_access)) -> ArticleRead:
     response.headers.update(private_headers)
-    return ArticleRead.model_validate(service.find_article(db, article_id))
+    return visible_article(db, access, article_id)
 
 
 @router.post("", status_code=201, response_model=ArticleRead, dependencies=editor_only)
@@ -72,12 +91,15 @@ def create_article(
     return service.create_article(db, fields)
 
 
-@router.put("/{article_id}", response_model=ArticleRead, dependencies=editor_only)
-def edit_article(
-    article_id: UUID, fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session)
-) -> ArticleRead:
+@router.put("/{article_id}", response_model=ArticleRead, dependencies=[Depends(require_csrf)])
+def edit_article(article_id: UUID, fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session),
+                 access: Access = Depends(get_access)) -> ArticleRead:
     response.headers.update(private_headers)
-    return service.edit_article(db, article_id, fields)
+    lock_workspace(db)
+    access.require_article_edit(article_id)
+    service.edit_article(db, article_id, fields)
+    # The write response must also respect drawing and catalogue read permissions.
+    return visible_article(db, access, article_id)
 
 
 @router.post("/{article_id}/duplicate", status_code=201, response_model=ArticleRead, dependencies=editor_only)
@@ -104,6 +126,7 @@ def get_document(
     document_id: UUID,
     db: Session = Depends(get_db_session),
     settings: Settings = Depends(get_app_settings),
+    access: Access = Depends(get_access),
 ) -> FileResponse:
     # Hold a shared file-row lock until the response is sent so cleanup cannot unlink it mid-read.
     result = db.execute(
@@ -116,6 +139,8 @@ def get_document(
     if result is None or not path.is_file():
         raise AppError(status_code=404, code="document_not_found", message="Desenho não encontrado.")
     document, original_name = result
+    if not access.drawing_allowed(document):
+        raise forbidden()
     return FileResponse(
         path,
         media_type=document.media_type,

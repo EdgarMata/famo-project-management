@@ -7,6 +7,8 @@ Uses exclusively temporary test-only SQL tables or migrations on disposable DBs.
 import os
 import subprocess
 from collections.abc import Iterator
+from datetime import date
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +19,10 @@ from app.core.config import Settings
 from app.db.engine import create_db_engine
 from app.db.session import create_session_factory, transactional_session
 from app.main import create_app
+from app.modules.catalog.models import Article, Component, Material
+from app.modules.identity.models import UserAccount
+from app.modules.lacoste.contract import internal_id
+from app.modules.lacoste.models import OperationalRecord
 
 POSTGRES_INTEGRATION_ENABLED = bool(os.getenv("POSTGRES_HOST"))
 
@@ -183,7 +189,7 @@ def test_readiness_endpoint_with_real_postgresql_available(pg_settings: Settings
 def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     pg_engine: Engine,
 ) -> None:
-    """Alembic must upgrade to 20261213_0007, downgrade cleanly, re-upgrade, and respect role separation."""
+    """Alembic must upgrade to 20261213_0009, downgrade cleanly, re-upgrade, and respect role separation."""
     migrator_env = _build_migrator_env()
 
     def run_alembic(*args: str) -> str:
@@ -200,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261213_0007" in current_head
+    assert "20261213_0009" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -208,11 +214,16 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
             for row in conn.execute(
                 text(
                     "SELECT tablename FROM pg_tables "
-                    "WHERE schemaname = 'public' AND tablename IN ('user_account', 'auth_session', 'user_invitation')"
+                    "WHERE schemaname = 'public' AND ((tablename LIKE 'pilot_%' OR tablename LIKE 'operation_%') "
+                    "OR tablename IN ('user_account', 'auth_session', 'user_invitation'))"
                 )
             ).all()
         }
-    assert tables == {"user_account", "auth_session", "user_invitation"}
+    assert tables == {
+        "user_account", "auth_session", "user_invitation", "pilot_role_assignment",
+        "pilot_project_pole", "pilot_role_permission", "pilot_permission_change", "pilot_mark_event",
+        "operation_routing", "operation_pole",
+    }
 
     # Validate downgrade to baseline drops auth tables cleanly on disposable DB.
     run_alembic("downgrade", "20261205_0001")
@@ -221,7 +232,8 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
         remaining = conn.execute(
             text(
                 "SELECT tablename FROM pg_tables "
-                "WHERE schemaname = 'public' AND tablename IN ('user_account', 'auth_session', 'user_invitation')"
+                "WHERE schemaname = 'public' AND ((tablename LIKE 'pilot_%' OR tablename LIKE 'operation_%') "
+                    "OR tablename IN ('user_account', 'auth_session', 'user_invitation'))"
             )
         ).all()
     assert remaining == []
@@ -230,8 +242,61 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     run_alembic("downgrade", "base")
     assert "20261205_0001" not in run_alembic("current").strip()
 
-    run_alembic("upgrade", "head")
+    # Simulate the upgrade of an installation with data at the invitation revision.
+    run_alembic("upgrade", "20261213_0007")
     assert "20261213_0007" in run_alembic("current")
+    article_id = internal_id("article", "artigo-migracao")
+    component_id, operator_id = uuid4(), uuid4()
+    with transactional_session(create_session_factory(pg_engine)) as session:
+        session.add_all([
+            UserAccount(username="admin.migracao", display_name="Admin de ensaio", password_hash=uuid4().hex,
+                        is_superadmin=True),
+            UserAccount(id=operator_id, username="operador.migracao", display_name="Operador de ensaio",
+                        password_hash=uuid4().hex, is_superadmin=False),
+            Article(
+                id=article_id, lacoste_id="artigo-migracao", reference="MIGRACAO", name="Artigo de ensaio",
+                category="Ensaio", description="", dimensions="", furniture_quantity=1, revision="A",
+                updated_on=date(2026, 12, 13), assembly_steps=["montagem", "embalagem"],
+                lacoste_data={"codigos": [{"uid": "peca-migracao", "processo": ["corte", "polimento"]}]},
+                components=[Component(
+                    id=component_id, material=Material(name="MDF de ensaio", cut_group="MDF", kind="mdf"),
+                    position=1, code="P1", notes="", quantity=1, final_length=250, final_width=200,
+                    final_thickness=18, cut_length=250, cut_width=200, cut_thickness=18, cnc_program="",
+                    cnc_module="", cnc=False, edge_c1="", edge_c2="", edge_l1="", edge_l2="", grain="",
+                    steps=["corte", "polimento"],
+                )],
+            ),
+            OperationalRecord(
+                collection="lojas", id="loja-migracao",
+                data={"estado": "Em produção", "itens": [{"uid": "item-migracao", "artigoId": "artigo-migracao"}]},
+            ),
+            OperationalRecord(
+                collection="picagens", id="loja-migracao~item-migracao~corte",
+                data={"lojaId": "loja-migracao", "itemUid": "item-migracao", "artigoId": "artigo-migracao",
+                      "setor": "corte", "atualizadoEm": "2026-12-13T10:00:00+00:00",
+                      "comps": {"peca-migracao": {"em": "2026-12-13T10:00:00+00:00", "por": str(operator_id)}}},
+            ),
+        ])
+
+    def preserved_rows() -> list[tuple[int, str]]:
+        # Compare whole rows, including IDs and account hashes, without exposing their contents.
+        with pg_engine.connect() as conn:
+            return [tuple(conn.execute(text(
+                f"SELECT count(*), md5(jsonb_agg(to_jsonb(row_data) ORDER BY id)::text) FROM {table} AS row_data"
+            )).one()) for table in ("user_account", "catalog_article", "catalog_component", "lacoste_record")]
+
+    before_upgrade = preserved_rows()
+    assert [count for count, _ in before_upgrade] == [2, 1, 1, 2]
+    for revision in ("20261213_0008", "20261213_0009"):
+        run_alembic("upgrade", revision)
+        assert revision in run_alembic("current")
+        assert preserved_rows() == before_upgrade
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT user_id, role, project, pole, sector FROM pilot_role_assignment"
+        )).one() == (operator_id, "operator", "", "", "")
+        assert conn.execute(text("SELECT count(*) FROM operation_pole")).scalar_one() == 0
 
     # When distinct migrator/app roles are active (as in Compose & CI), confirm runtime role has no DDL.
     if (

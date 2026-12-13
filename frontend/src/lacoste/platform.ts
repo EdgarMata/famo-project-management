@@ -1,9 +1,15 @@
 import type { Identity } from '../catalogue/api';
+import type { RoutingSettings } from './routingRules';
 
 export type Collection = 'artigos' | 'lojas' | 'picagens' | 'envios';
 export const collections: Collection[] = ['artigos', 'lojas', 'picagens', 'envios'];
 export interface ExchangeRecord { id: string; data: Record<string, unknown> }
-export interface Snapshot { collections: Record<Collection, ExchangeRecord[]> }
+export interface Snapshot {
+  collections: Record<Collection, ExchangeRecord[]>;
+  project_poles?: Record<string, string>;
+  routing?: RoutingSettings;
+  operation_poles?: Record<string, Record<string, Record<string, string>>>;
+}
 type Subscriber = {
   receive: (snapshot: {
     docs: { id: string; data: () => Record<string, unknown> }[];
@@ -24,6 +30,7 @@ class WorkspaceError extends Error {
   }
 }
 
+export const backupFileUrl = (id: string) => prefix + '/backup/assets/' + encodeURIComponent(id);
 export const fileUrl = (id: string) => prefix + '/assets/' + encodeURIComponent(id);
 
 function saveFile(filename: string, data: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>) {
@@ -149,6 +156,14 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
 
   return {
     api, checkSession, saveFile, poll,
+    projectPole: (id: string) => state?.project_poles?.[id],
+    routing: () => state?.routing,
+    operationPole(project: string, item: string, sector: string) {
+      const explicit = state?.operation_poles?.[project]?.[item]?.[sector];
+      const operation = state?.routing?.operations.find(operation => operation.active && operation.id === sector);
+      const eligible = operation?.poles.filter(id => state?.routing?.poles.some(pole => pole.id === id && pole.active)) ?? [];
+      return explicit ?? (eligible.length === 1 && sector !== 'montagem' && sector !== 'embalagem' ? eligible[0] : undefined);
+    },
     db: { doc, collection(collection: Collection) {
       return {
         doc: (id = crypto.randomUUID()) => doc(collection + '/' + id),
@@ -165,9 +180,9 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
     } },
     assets: {
       async available() { return new Set((await api<{ id: string }[]>('/assets')).map(file => file.id)); },
-      async upload(file: File, { id = crypto.randomUUID() }: { id?: string } = {}) {
+      async upload(file: File, { id = crypto.randomUUID(), backup = false }: { id?: string; backup?: boolean } = {}) {
         if (file.size > 20 * 1024 * 1024) throw new WorkspaceError('too_large', 'Limite de 20 MB');
-        return api<{ id: string; sizeBytes: number }>('/assets/' + encodeURIComponent(id), {
+        return api<{ id: string; sizeBytes: number }>((backup ? '/backup/assets/' : '/assets/') + encodeURIComponent(id), {
           method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
           body: file,
         });
