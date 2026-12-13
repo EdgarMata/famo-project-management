@@ -42,6 +42,7 @@ RUN python /tmp/vendor_lacoste.py /vendor
 
 # Isolated HTTPS frontend for the VPS loopback trial.
 FROM nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5 AS test-runtime
+RUN sed -i '/^types {/a\    application/manifest+json webmanifest;' /etc/nginx/mime.types
 COPY --chown=nginx:nginx --from=build /app/dist /usr/share/nginx/html
 COPY --chown=nginx:nginx --from=lacoste-vendor /vendor /usr/share/nginx/html/vendor/lacoste
 COPY nginx.test.conf /etc/nginx/conf.d/default.conf
