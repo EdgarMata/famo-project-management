@@ -24,7 +24,7 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   const toggle = screen.getByRole('button', { name: 'Expandir navegação' });
   expect(screen.queryByRole('button', { name: 'Administração' })).not.toBeInTheDocument();
   const navigations = screen.getAllByRole('navigation', { name: 'Navegação principal' }).map(nav => within(nav));
-  const modules = ['Lojas', 'Fabrico', 'Biblioteca de artigos', 'Produção'];
+  const modules = ['Projetos', 'Fabrico', 'Biblioteca de artigos', 'Produção'];
   for (const navigation of navigations) {
     expect(navigation.getAllByRole('link').map(link => link.getAttribute('aria-label'))).toEqual(modules);
   }
@@ -43,9 +43,9 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   }
   window.location.hash = '#lojas';
   await waitFor(() => {
-    expect(navigations[0].getByRole('link', { current: 'location' })).toHaveAccessibleName('Lojas');
+    expect(navigations[0].getByRole('link', { current: 'location' })).toHaveAccessibleName('Projetos');
   });
-  navigations[0].getByRole('link', { name: 'Lojas' }).focus();
+  navigations[0].getByRole('link', { name: 'Projetos' }).focus();
   await user.keyboard('{Escape}');
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(toggle).toHaveFocus();

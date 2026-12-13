@@ -1,3 +1,5 @@
+import { ProjectTypesPanel } from './ProjectTypes';
+import type { Platform } from './platform';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { loadRoutingSettings, saveRoutingSettings } from '../catalogue/api';
@@ -20,9 +22,9 @@ function StepOptions({ operations, selected, change }: {
   </label>)}</div>;
 }
 
-export function RoutingSettingsDialog({ close, refresh }: { close: () => void; refresh: () => void }) {
+export function RoutingSettingsDialog({ close, refresh, platform }: { close: () => void; refresh: () => void; platform: Platform }) {
   const panel = useRef<HTMLDialogElement>(null);
-  const [section, setSection] = useState(false);
+  const [section, setSection] = useState<"routing" | "types">();
   const [tab, setTab] = useState<typeof panels[number]>('Operações');
   const [saved, setSaved] = useState<RoutingSettings>();
   const [draft, setDraft] = useState<RoutingSettings>();
@@ -38,7 +40,7 @@ export function RoutingSettingsDialog({ close, refresh }: { close: () => void; r
     return () => { current?.close(); if (opener instanceof HTMLElement) opener.focus(); };
   }, []);
   useEffect(() => {
-    if (!section) return;
+    if (section !== "routing") return;
     const controller = new AbortController();
     loadRoutingSettings(controller.signal).then(result => {
       if (!controller.signal.aborted) { setSaved(result); setDraft(result); setError(''); }
@@ -78,8 +80,12 @@ export function RoutingSettingsDialog({ close, refresh }: { close: () => void; r
     <div className="bar"><h2 id="routing-title">Definições</h2><span className="grow" />
       <button type="button" className="btn sm" onClick={close}>Fechar</button>
     </div>
-    {!section && <button className="btn" onClick={() => setSection(true)}>Gamas operatórias</button>}
-    {section && <>
+    {!section && <div className="bar">
+      <button className="btn" onClick={() => setSection("routing")}>Gamas operatórias</button>
+      <button className="btn" onClick={() => setSection("types")}>Tipos de projeto</button>
+    </div>}
+    {section === "types" && <ProjectTypesPanel platform={platform} refresh={refresh} />}
+    {section === "routing" && <>
       <h3>Gamas operatórias</h3>
       <nav className="bar access-tabs" aria-label="Configuração de gamas">
         {panels.map(label => <button key={label} type="button" className="btn" aria-pressed={tab === label}

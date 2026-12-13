@@ -1,4 +1,4 @@
-import { backupFileUrl, collections, jsonRequest, type Collection, type ExchangeRecord, type Platform, type Snapshot } from './platform';
+import { backupFileUrl, collections, jsonRequest, type Collection, type ExchangeRecord, type Platform, type ProjectTypeSettings, type Snapshot } from './platform';
 import { decodeText, readZip, safeId, zipStored, type ZipEntry } from './zip';
 
 interface BackupRecord extends ExchangeRecord { collection: Collection }
@@ -9,6 +9,7 @@ interface AssetRef {
 
 export interface Backup {
   records: BackupRecord[];
+  projectTypeSettings?: Pick<ProjectTypeSettings, "types">;
   files: { id: string; entry: ZipEntry }[];
   refs: Map<string, AssetRef>;
   existing: Set<string>;
@@ -48,7 +49,15 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   const records: BackupRecord[] = [];
   const included: ZipEntry[] = [];
   const unique = new Set<string>();
+  let projectTypeSettings: Backup["projectTypeSettings"];
   for (const entry of entries) {
+    if (/(?:^|\/)definicoes\/tipos-de-projeto\.json$/i.test(entry.name)) {
+      if (projectTypeSettings) throw new Error("A cópia tem configurações de tipos repetidas.");
+      const config = JSON.parse(decodeText(await entry.bytes()));
+      if (!config || !Array.isArray(config.types)) throw new Error("Configuração de tipos inválida.");
+      projectTypeSettings = { types: config.types };
+      continue;
+    }
     const match = /(?:^|\/)dados\/(artigos|lojas|picagens|envios)\/([^/]+)\.json$/i.exec(entry.name);
     if (match) {
       const data = JSON.parse(decodeText(await entry.bytes()));
@@ -61,7 +70,7 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
       if (unique.has(key)) throw new Error('Registo duplicado: ' + key);
       unique.add(key);
       if (collection === 'lojas' && array(data.itens).some(row => !safeId(row.uid) || !safeId(row.artigoId))) {
-        throw new Error('Linha de loja inválida: ' + id);
+        throw new Error('Linha de projeto inválida: ' + id);
       }
       if ((collection === 'picagens' || collection === 'envios') && ![data.lojaId, data.artigoId, data.itemUid].every(safeId)) {
         throw new Error('Relação de fabrico inválida: ' + id);
@@ -85,7 +94,7 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   const archived = new Set(files.map(item => item.id));
   if (archived.size !== files.length) throw new Error('A cópia contém identificadores de ficheiro repetidos.');
   const missing = [...refs.keys()].filter(id => !available.has(id) && !archived.has(id));
-  return { records, files, refs, existing, missing };
+  return { records, projectTypeSettings, files, refs, existing, missing };
 }
 
 export async function restoreBackup(platform: Platform, backup: Backup, replace: boolean, status: (text: string) => void) {
@@ -103,7 +112,7 @@ export async function restoreBackup(platform: Platform, backup: Backup, replace:
     uploaded++;
   }
   const result = await platform.api<{ written: number; skipped: number }>('/import/docs', {
-    method: 'POST', ...jsonRequest({ records: backup.records, replace }),
+    method: 'POST', ...jsonRequest({ records: backup.records, project_type_settings: backup.projectTypeSettings, replace }),
   });
   await platform.poll(true);
   return { ...result, uploaded };
@@ -117,6 +126,7 @@ export async function exportBackup(platform: Platform, status: (text: string) =>
   const encoder = new TextEncoder();
   const add = (name: string, value: unknown) =>
     entries.push({ name, bytes: encoder.encode(typeof value === 'string' ? value : JSON.stringify(value, null, 2)) });
+  if (snapshot.project_type_settings) add("definicoes/tipos-de-projeto.json", { types: snapshot.project_type_settings.types });
   for (const record of records) add('dados/' + record.collection + '/' + record.id + '.json', record.data);
 
   const refs = articleAssets(records);

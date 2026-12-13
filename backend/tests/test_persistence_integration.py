@@ -189,7 +189,7 @@ def test_readiness_endpoint_with_real_postgresql_available(pg_settings: Settings
 def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     pg_engine: Engine,
 ) -> None:
-    """Alembic must upgrade to 20261213_0009, downgrade cleanly, re-upgrade, and respect role separation."""
+    """Alembic must upgrade to 20261213_0010, downgrade cleanly, re-upgrade, and respect role separation."""
     migrator_env = _build_migrator_env()
 
     def run_alembic(*args: str) -> str:
@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261213_0009" in current_head
+    assert "20261213_0010" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -287,7 +287,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     before_upgrade = preserved_rows()
     assert [count for count, _ in before_upgrade] == [2, 1, 1, 2]
-    for revision in ("20261213_0008", "20261213_0009"):
+    for revision in ("20261213_0008", "20261213_0009", "20261213_0010"):
         run_alembic("upgrade", revision)
         assert revision in run_alembic("current")
         assert preserved_rows() == before_upgrade

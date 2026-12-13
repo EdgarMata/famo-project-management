@@ -12,7 +12,7 @@ import { Login } from './Login';
 import { InvitationAcceptance } from './InvitationAcceptance';
 
 const routes = [
-  { id: 'lojas', label: 'Lojas', mobile: 'Lojas', path: 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6' },
+  { id: 'lojas', label: 'Projetos', mobile: 'Projetos', path: 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6' },
   { id: 'fabrico', label: 'Fabrico', mobile: 'Fabrico', path: 'M3 21V10l5 3V10l5 3V6l8 4v11z M8 21v-3M13 21v-3M18 21v-3' },
   { id: 'biblioteca', label: 'Biblioteca de artigos', mobile: 'Artigos', path: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
   { id: 'producao', label: 'Produção', mobile: 'Produção', path: 'M8 6h13M8 12h13M8 18h13 M3 6h.01M3 12h.01M3 18h.01' },
@@ -67,7 +67,7 @@ function Library({ articles, canWrite, onCreate }: {
           <a className="card art" key={article.id} href={'#artigo-' + article.id}>
             <div className="thumb"><Thumbnail articleId={article.id} drawing={article.thumbnail} /></div>
             <div className="meta"><span className="ref">{article.reference}</span><span className="nm">{article.name}</span>
-              <span className="ft"><span>{article.component_count} componentes</span><span>0 lojas</span>
+              <span className="ft"><span>{article.component_count} componentes</span><span>0 projetos</span>
                 {article.category && <span>{article.category}</span>}</span>
             </div>
           </a>)}</div>

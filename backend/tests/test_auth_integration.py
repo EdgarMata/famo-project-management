@@ -1621,3 +1621,67 @@ def test_routing_settings_template_lifecycle_and_permissions(auth_engine: Engine
             conn.execute(RoutingSettings.__table__.update().values(
                 revision=original["revision"], data={key: value for key, value in original.items() if key != "revision"},
             ))
+
+
+def test_project_type_configuration_and_backup_round_trip(auth_engine: Engine, auth_settings: Settings) -> None:
+    password = uuid4().hex
+    _seed_user(auth_engine, auth_settings, username="admin.tipos", password=password, is_superadmin=True)
+    _seed_user(auth_engine, auth_settings, username="operador.tipos", password=password)
+    app = create_app(auth_settings)
+    admin, regular = TestClient(app), TestClient(app)
+    assert _invitation_login(admin, "admin.tipos", password).status_code == 200
+    assert _invitation_login(regular, "operador.tipos", password).status_code == 200
+    base = "/api/v1/lacoste"
+    settings_path = base + "/project-types"
+    kind_id = str(uuid4())
+    project_id, old_id = uuid4().hex, uuid4().hex
+    project, old = (base + "/docs/lojas/" + identifier for identifier in (project_id, old_id))
+    settings = admin.get(settings_path).json()
+    assert [row["name"] for row in settings["types"]] == [
+        "Home Living", "Hotelaria", "Espaço Comercial", "Escritório", "Especial", "Restauração", "Educação", "Saúde", "Outros",
+    ]
+    assert regular.get(settings_path).status_code == 403
+    assert regular.put(settings_path, headers=_invitation_headers(regular), json=settings).status_code == 403
+
+    def save(types):
+        current = admin.get(settings_path).json()
+        return admin.put(settings_path, headers=_invitation_headers(admin),
+                         json={"revision": current["revision"], "types": types})
+
+    def put(path, data):
+        return admin.put(path, headers=_invitation_headers(admin), json=data)
+
+    try:
+        assert put(project + "?require_project_type=true", {"nome": "Novo"}).status_code == 422
+        old_record = {"collection": "lojas", "id": old_id, "data": {"nome": "Projeto antigo"}}
+        assert admin.post(base + "/import/docs", headers=_invitation_headers(admin),
+                          json={"records": [old_record]}).status_code == 200
+        assert put(old + "?require_project_type=true", {"nome": "Projeto antigo editado"}).status_code == 204
+        kind = {"id": kind_id, "name": "Tipo sintético", "active": True}
+        assert save([kind, *settings["types"]]).status_code == 200
+        assert put(project + "?require_project_type=true", {"nome": "Novo", "projectTypeId": kind_id}).status_code == 204
+        assert save(settings["types"]).status_code == 409
+        kind.update(name="Tipo personalizado arquivado", active=False)
+        assert save([kind, *settings["types"]]).status_code == 200
+        assert put(old + "?require_project_type=true", {"nome": "Antigo", "projectTypeId": kind_id}).status_code == 422
+        assert put(project + "?require_project_type=true",
+                   {"nome": "Novo editado", "projectTypeId": kind_id}).status_code == 204
+        copy = admin.get(base + "/backup/snapshot").json()
+        saved_project = next(row for row in copy["collections"]["lojas"] if row["id"] == project_id)
+        assert saved_project["data"]["projectTypeId"] == kind_id
+        for path in (project,):
+            assert admin.delete(path, headers=_invitation_headers(admin)).status_code == 204
+        assert save(settings["types"]).status_code == 200
+        response = admin.post(base + "/import/docs", headers=_invitation_headers(admin), json={
+            "replace": True, "records": [saved_project | {"collection": "lojas"}],
+            "project_type_settings": {"types": copy["project_type_settings"]["types"]},
+        })
+        assert response.status_code == 200
+        assert admin.get(settings_path).json()["types"][0] == kind
+        records = admin.get(base + "/snapshot").json()["collections"]["lojas"]
+        assert next(row for row in records if row["id"] == project_id) == saved_project
+        assert "projectTypeId" not in next(row for row in records if row["id"] == old_id)["data"]
+    finally:
+        for path in (project, old):
+            admin.delete(path, headers=_invitation_headers(admin))
+        assert save(settings["types"]).status_code == 200

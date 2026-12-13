@@ -23,6 +23,7 @@ from app.modules.identity.dependencies import get_access, require_csrf
 from app.modules.identity.permissions import Access, forbidden, shop_items
 from app.modules.lacoste.contract import check_id, internal_id
 from app.modules.lacoste.models import OperationalRecord
+from app.modules.lacoste.project_types import type_snapshot
 from app.modules.lacoste.service import lock_workspace
 from app.modules.lacoste.routing_config import OperationPole
 
@@ -167,6 +168,7 @@ def work(response: Response, db: Session = Depends(get_db_session), access: Acce
     articles: dict[UUID, Article | None] = {}
     if access.awaiting_scope():
         return {"projects": [], "awaiting_scope": True}
+    project_types = {row["id"]: row for row in type_snapshot(db)["types"]}
     for shop in access.shops:
         technical = access.global_action("work.read") or access.technical_action("work.read", shop.id)
         project_items = []
@@ -196,7 +198,7 @@ def work(response: Response, db: Session = Depends(get_db_session), access: Acce
         if project_items or technical:
             projects.append({
                 "id": shop.id, "name": shop.data.get("nome") or shop.id, "pole": access.poles.get(shop.id),
-                "items": project_items,
+                "items": project_items, "project_type": project_types.get(shop.data.get("projectTypeId")),
                 "can_export": any(op["can_export"] for item in project_items for op in item["operations"]),
             })
     return {"projects": projects, "awaiting_scope": access.awaiting_scope()}

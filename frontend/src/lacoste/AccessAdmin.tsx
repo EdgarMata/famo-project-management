@@ -203,7 +203,7 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
     </div>
     <form className="access-editor" aria-label="Polos dos projetos" onSubmit={savePole}>
       <h3>Polos dos projetos</h3>
-      <p className="muted">Associe um polo a cada loja do piloto antes de atribuir acesso à produção.</p>
+      <p className="muted">Associe um polo a cada projeto do piloto antes de atribuir acesso à produção.</p>
       <div className="bar">
         <label>Projeto<select className="in" aria-label="Projeto" value={project} required onChange={event => {
           const value = event.currentTarget.value;
