@@ -9,6 +9,8 @@ const ruleLabels: Record<RuleKey, string> = {
   edges: 'Com X em C1, C2, L1 ou L2', cnc: 'Com X em CNC',
   assembly_single: 'Conjunto até uma peça', assembly_multiple: 'Conjunto com mais de uma peça',
 };
+const sections = ['routing', 'types'] as const;
+const sectionLabels = { routing: 'Gamas operatórias', types: 'Tipos de projeto' };
 const panels = ['Operações', 'Polos', 'Gamas reutilizáveis', 'Regras automáticas'] as const;
 const slug = () => crypto.randomUUID();
 
@@ -24,7 +26,8 @@ function StepOptions({ operations, selected, change }: {
 
 export function RoutingSettingsDialog({ close, refresh, platform }: { close: () => void; refresh: () => void; platform: Platform }) {
   const panel = useRef<HTMLDialogElement>(null);
-  const [section, setSection] = useState<"routing" | "types">();
+  const [section, setSection] = useState<typeof sections[number]>("routing");
+  const [typesVisited, setTypesVisited] = useState(false);
   const [tab, setTab] = useState<typeof panels[number]>('Operações');
   const [saved, setSaved] = useState<RoutingSettings>();
   const [draft, setDraft] = useState<RoutingSettings>();
@@ -40,7 +43,6 @@ export function RoutingSettingsDialog({ close, refresh, platform }: { close: () 
     return () => { current?.close(); if (opener instanceof HTMLElement) opener.focus(); };
   }, []);
   useEffect(() => {
-    if (section !== "routing") return;
     const controller = new AbortController();
     loadRoutingSettings(controller.signal).then(result => {
       if (!controller.signal.aborted) { setSaved(result); setDraft(result); setError(''); }
@@ -48,7 +50,7 @@ export function RoutingSettingsDialog({ close, refresh, platform }: { close: () 
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Definições indisponíveis.');
     });
     return () => controller.abort();
-  }, [section, reload]);
+  }, [reload]);
 
   function edit(update: (value: RoutingSettings) => void) {
     setDraft(current => {
@@ -77,15 +79,31 @@ export function RoutingSettingsDialog({ close, refresh, platform }: { close: () 
 
   return <dialog ref={panel} className="card lacoste-backup admin-dialog" aria-labelledby="routing-title"
     onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="bar"><h2 id="routing-title">Definições</h2><span className="grow" />
-      <button type="button" className="btn sm" onClick={close}>Fechar</button>
+    <header><h2 id="routing-title">Definições</h2>
+      <button type="button" className="btn ghost" onClick={close}>Fechar</button>
+    </header>
+    <div className="admin-dialog-body">
+    <div className="bar access-tabs settings-tabs" role="tablist" aria-label="Secções de definições"
+      onKeyDown={event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 'routing' : event.key === 'End' ? 'types'
+          : section === 'routing' ? 'types' : 'routing';
+        setSection(next);
+        if (next === 'types') setTypesVisited(true);
+        event.currentTarget.querySelector<HTMLButtonElement>('#settings-tab-' + next)?.focus();
+      }}>
+      {sections.map(value => <button type="button" role="tab" className="btn" key={value}
+        id={`settings-tab-${value}`} aria-controls={`settings-panel-${value}`}
+        aria-selected={section === value} tabIndex={section === value ? 0 : -1}
+        onClick={() => { setSection(value); if (value === 'types') setTypesVisited(true); }}>
+        {sectionLabels[value]}
+      </button>)}
     </div>
-    {!section && <div className="bar">
-      <button className="btn" onClick={() => setSection("routing")}>Gamas operatórias</button>
-      <button className="btn" onClick={() => setSection("types")}>Tipos de projeto</button>
-    </div>}
-    {section === "types" && <ProjectTypesPanel platform={platform} refresh={refresh} />}
-    {section === "routing" && <>
+    <div role="tabpanel" id="settings-panel-types" aria-labelledby="settings-tab-types" hidden={section !== 'types'}>
+      {typesVisited && <ProjectTypesPanel platform={platform} refresh={refresh} />}
+    </div>
+    <div role="tabpanel" id="settings-panel-routing" aria-labelledby="settings-tab-routing" hidden={section !== 'routing'}>
       <h3>Gamas operatórias</h3>
       <nav className="bar access-tabs" aria-label="Configuração de gamas">
         {panels.map(label => <button key={label} type="button" className="btn" aria-pressed={tab === label}
@@ -200,6 +218,7 @@ export function RoutingSettingsDialog({ close, refresh, platform }: { close: () 
           {error && <button type="button" className="btn" onClick={() => setReload(value => value + 1)}>Recarregar</button>}
         </div>
       </form>}
-    </>}
+    </div>
+    </div>
   </dialog>;
 }
