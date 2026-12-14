@@ -22,7 +22,7 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   /></ThemeProvider>);
 
   const toggle = screen.getByRole('button', { name: 'Expandir navegação' });
-  expect(screen.queryByRole('button', { name: 'Administração' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Administração' })).not.toBeInTheDocument();
   const navigations = screen.getAllByRole('navigation', { name: 'Navegação principal' }).map(nav => within(nav));
   const modules = ['Projetos', 'Fabrico', 'Biblioteca de artigos', 'Produção'];
   for (const navigation of navigations) {
@@ -75,10 +75,66 @@ it('closes the mobile menu after choosing a module and restores focus', async ()
   expect(opener).toHaveAttribute('aria-expanded', 'true');
   const menu = within(screen.getByRole('dialog', { name: 'Menu de navegação' }));
   expect(menu.getByRole('button', { name: 'Dados' })).toHaveAttribute('aria-disabled', 'true');
-  expect(menu.queryByRole('button', { name: 'Administração' })).not.toBeInTheDocument();
+  expect(menu.queryByRole('link', { name: 'Administração' })).not.toBeInTheDocument();
   expect(menu.getByRole('button', { name: 'Terminar sessão' })).toBeVisible();
   await user.click(menu.getByRole('link', { name: 'Biblioteca de artigos' }));
   expect(await screen.findByRole('heading', { name: 'Biblioteca de artigos' })).toBeVisible();
   expect(opener).toHaveAttribute('aria-expanded', 'false');
   expect(opener).toHaveFocus();
+});
+
+it('abre Administração e Definições por endereço e percorre as secções pelo histórico', async () => {
+  window.history.replaceState(null, '', '/#administracao/utilizadores');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    if (input.endsWith('/lacoste/snapshot')) return Response.json({ collections: {} });
+    if (input.endsWith('/admin/projects')) return Response.json({ projects: [], poles: {}, sectors: {} });
+    if (input.endsWith('/lacoste/project-types')) return Response.json({ revision: 1, types: [] });
+    if (input.endsWith('/routing/settings')) return Response.json({
+      revision: 1, poles: [], operations: [], templates: [],
+      rules: { piece: { mdf: [] }, assembly_single: [] },
+    });
+    return Response.json([]);
+  }));
+  const user = userEvent.setup();
+  render(<ThemeProvider><LacosteWorkspace
+    identity={{ can_write_articles: true, is_superadmin: true, user: { id: 'admin', username: 'admin', display_name: 'Admin' } }}
+    onLogout={vi.fn()}
+  /></ThemeProvider>);
+  expect(screen.getByRole('heading', { name: 'Administração' })).toBeVisible();
+  const admin = within(screen.getByRole('navigation', { name: 'Secções de administração' }));
+  expect(admin.getByRole('link', { name: 'Utilizadores', current: 'page' })).toBeVisible();
+  await user.click(admin.getByRole('link', { name: 'Auditoria' }));
+  expect(await screen.findByRole('heading', { name: 'Auditoria' })).toBeVisible();
+  expect(screen.getByText('Em preparação')).toBeVisible();
+  window.history.back();
+  expect(await screen.findByRole('link', { name: 'Utilizadores', current: 'page' })).toBeVisible();
+  await user.click(within(screen.getByRole('complementary')).getByRole('link', { name: 'Definições' }));
+  const settings = within(await screen.findByRole('navigation', { name: 'Secções de definições' }));
+  expect(settings.getByRole('link', { name: 'Gamas operatórias', current: 'page' })).toBeVisible();
+  await user.click(settings.getByRole('link', { name: 'Tipos de projeto' }));
+  expect(await screen.findByRole('heading', { name: 'Tipos de projeto' })).toBeVisible();
+  expect(window.location.hash).toBe('#definicoes/tipos-de-projeto');
+  const overview = within(screen.getByRole('complementary')).getByRole('link', { name: 'Acompanhamento', exact: true });
+  expect(overview).toHaveAttribute('href', '#inicio');
+  await user.click(overview);
+  expect(await screen.findByRole('heading', { name: 'Acompanhamento', exact: true })).toBeVisible();
+});
+
+it('recusa os endereços administrativos antes de carregar dados protegidos', async () => {
+  window.history.replaceState(null, '', '/#definicoes/tipos-de-projeto');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  const fetcher = vi.fn(async () => Response.json({ projects: [], awaiting_scope: true }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ThemeProvider><LacosteWorkspace
+    identity={{ can_write_articles: false, is_superadmin: false, profile_actions: [],
+      user: { id: 'operador', username: 'operador', display_name: 'Operador' } }}
+    onLogout={vi.fn()}
+  /></ThemeProvider>);
+
+  expect(screen.getByRole('heading', { name: 'Acesso reservado' })).toBeVisible();
+  window.location.hash = '#administracao/auditoria';
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Acesso reservado' })).toHaveFocus());
+  expect(screen.queryByRole('heading', { name: 'Auditoria' })).not.toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
 });

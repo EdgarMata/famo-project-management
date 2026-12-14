@@ -5,15 +5,17 @@ import { flushSync } from 'react-dom';
 
 import { ApiError, getPilotMarks, logout, savePilotMark, whoAmI, type Identity } from '../catalogue/api';
 import { DrawingViewer } from '../catalogue/Drawings';
-import { AdminDialog } from './AdminDialog';
+import { AdminPage } from './AdminPage';
 import { BackupDialog } from './BackupDialog';
 import { MarksDialog, type MarkSelection } from './MarkActions';
 import { PilotWorkspace } from './PilotWorkspace';
 import type { PickGesture } from './pickGestures';
-import { RoutingSettingsDialog } from './RoutingSettings';
+import { SettingsPage } from './RoutingSettings';
+import { FutureWorkspacePage, ImportWizardPreview, ModuleSectionLinks, WorkspacePageFrame } from './WorkspacePages';
 import { renderMarkup } from './markup';
 import { createPlatform, fileUrl, type Platform } from './platform';
-import { mountWorkflows, type WorkspaceModule, type WorkspaceViewer } from './workflows';
+import { mountWorkflows, type WorkspaceViewer } from './workflows';
+import { operationalModule, workspacePage, type WorkspaceModule } from './workspaceRoutes';
 
 const navigation = [
   ['lojas', 'Projetos', 'Projetos', 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6'],
@@ -23,12 +25,13 @@ const navigation = [
 ] as const;
 
 function ModuleLinks({ activeModule, mobile = false, onSelect }: {
-  activeModule: WorkspaceModule; mobile?: boolean; onSelect?: () => void;
+  activeModule?: WorkspaceModule; mobile?: boolean; onSelect?: () => void;
 }) {
   return navigation.map(([id, title, shortLabel, path]) => <a
     key={id}
     href={'#' + id}
     aria-label={title}
+    title={mobile ? undefined : title}
     aria-current={activeModule === id ? 'location' : undefined}
     onClick={onSelect}
   >
@@ -36,6 +39,28 @@ function ModuleLinks({ activeModule, mobile = false, onSelect }: {
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
     <span className="module-label" aria-hidden="true">{mobile ? shortLabel : title}</span>
   </a>);
+}
+
+function PageLink({ route, label, icon, active, onSelect }: {
+  route: string; label: string; icon: string; active?: boolean; onSelect?: () => void;
+}) {
+  return <a href={'#' + route} aria-label={label} aria-current={active ? 'page' : undefined}
+    title={label} onClick={onSelect}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+    <span className="module-label" aria-hidden="true">{label}</span>
+  </a>;
+}
+
+function FutureLinks({ hash, onSelect }: { hash: string; onSelect?: () => void }) {
+  return <nav className="future-links" aria-label="Outras áreas">
+    <PageLink route="inicio" label="Acompanhamento" active={hash === '#inicio'}
+      icon="M3 11 12 3l9 8v9h-6v-6H9v6H3z" onSelect={onSelect} />
+    <PageLink route="logistica" label="Logística" active={hash === '#logistica'}
+      icon="M3 5h12v12H3z M15 9h3l3 3v5h-6 M8 17v2m10-2v2" onSelect={onSelect} />
+    <PageLink route="instalacao" label="Instalação" active={hash === '#instalacao'}
+      icon="M3 20h18 M5 20V9l7-6 7 6v11 M9 13l2 2 4-4" onSelect={onSelect} />
+  </nav>;
 }
 
 function SidebarIcon({ expanded }: { expanded: boolean }) {
@@ -47,23 +72,17 @@ function SidebarIcon({ expanded }: { expanded: boolean }) {
   </svg>;
 }
 
-function SidebarActions({ canWrite, loggingOut, openAdmin, openSettings, openData, endSession }: {
-  canWrite: boolean; loggingOut: boolean; openAdmin?: () => void; openSettings?: () => void; openData: () => void; endSession: () => void;
+function SidebarActions({ canWrite, loggingOut, admin, activePage, onSelect, openData, endSession }: {
+  canWrite: boolean; loggingOut: boolean; admin: boolean; activePage?: string; onSelect?: () => void;
+  openData: () => void; endSession: () => void;
 }) {
   return <div className="sidebar-actions" role="group" aria-label="Ações da aplicação">
-    {openAdmin && <button className="sidebar-action" type="button" aria-label="Administração" onClick={openAdmin}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z" />
-        <path d="m9 12 2 2 4-4" />
-      </svg>
-      <span className="module-label" aria-hidden="true">Administração</span>
-    </button>}
-    {openSettings && <button className="sidebar-action" type="button" aria-label="Definições" onClick={openSettings}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-        <path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" />
-      </svg><span className="module-label" aria-hidden="true">Definições</span>
-    </button>}
+    {admin && <>
+      <PageLink route="administracao" label="Administração" active={activePage === 'admin'} onSelect={onSelect}
+        icon="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z M9 12l2 2 4-4" />
+      <PageLink route="definicoes" label="Definições" active={activePage === 'settings'} onSelect={onSelect}
+        icon="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" />
+    </>}
     <button className="sidebar-action" type="button" aria-label="Dados" aria-disabled={!canWrite}
       onClick={canWrite ? openData : undefined}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -98,14 +117,19 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   const [loggingOut, setLoggingOut] = useState(false);
   const [navigationExpanded, setNavigationExpanded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeModule, setActiveModule] = useState<WorkspaceModule>('lojas');
+  const [hash, setHash] = useState(() => window.location.hash);
+  const page = workspacePage(hash);
+  const module = operationalModule(hash);
+  const activeModule = !page || page.kind === 'import-preview' || (
+    page.kind === 'future' && !['inicio', 'logistica', 'instalacao'].includes(page.area)
+  ) ? module : undefined;
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const mobileToggle = useRef<HTMLButtonElement>(null);
   const mobileMenu = useRef<HTMLDialogElement>(null);
   const platformRef = useRef<Platform | null>(null);
   const [backupPlatform, setBackupPlatform] = useState<Platform | null>(null);
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [settingsPlatform, setSettingsPlatform] = useState<Platform | null>(null);
+
+  const refreshSettings = useCallback(() => { void platformRef.current?.poll(true); }, []);
 
   const refreshMarks = useCallback(() => {
     void platformRef.current?.poll(true);
@@ -145,12 +169,32 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   }, [refreshMarks]);
 
   useEffect(() => {
+    function navigate() {
+      flushSync(() => {
+        setHash(window.location.hash);
+        setMarkSelection(null);
+        setViewer(null);
+      });
+    }
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, []);
+
+  useEffect(() => {
+    if (!workspacePage(hash)) return;
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo(0, 0);
+      document.getElementById('workspace-title')?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [hash]);
+
+  useEffect(() => {
     const platform = createPlatform(identity, onLogout);
     platformRef.current = platform;
     if (!legacyView) return () => { platform.close(); platformRef.current = null; };
     const workflow = mountWorkflows({
       platform, canWrite: identity.can_write_articles, actions: identity.profile_actions, myId: identity.user.id,
-      showModule: setActiveModule,
       showContent(markup) {
         const content = renderMarkup(markup);
         flushSync(() => setView(previous => ({ revision: previous.revision + 1, content })));
@@ -180,7 +224,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           && current.can_write_articles === next.can_write_articles
           && current.access_pending === next.access_pending
           && current.profile_actions?.join() === next.profile_actions?.join() ? current : next);
-        if (!next.is_superadmin) { setAdminOpen(false); setSettingsPlatform(null); setBackupPlatform(null); }
+        if (!next.is_superadmin) setBackupPlatform(null);
       } catch (error) {
         if (!controller.signal.aborted && error instanceof ApiError && error.status === 401) onLogout();
       } finally {
@@ -190,17 +234,6 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     timeout = window.setTimeout(() => void refreshIdentity(), 3000);
     return () => { controller.abort(); window.clearTimeout(timeout); };
   }, [initialIdentity, onLogout]);
-
-  useEffect(() => {
-    if (legacyView) return;
-    function navigate() {
-      const current = navigation.find(([key]) => location.hash === '#' + key);
-      setActiveModule(current?.[0] ?? 'lojas');
-    }
-    navigate();
-    window.addEventListener('hashchange', navigate);
-    return () => window.removeEventListener('hashchange', navigate);
-  }, [legacyView]);
 
   useEffect(() => {
     const narrow = window.matchMedia('(max-width:860px)');
@@ -232,6 +265,25 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     setBackupPlatform(platformRef.current);
   }
 
+  let content: ReactNode;
+  if (!page) {
+    content = <>
+      <ModuleSectionLinks module={module} canPreviewImport={identity.can_write_articles} />
+      {legacyView ? <Fragment key={view.revision}>{view.content}</Fragment>
+        : <PilotWorkspace module={module} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
+    </>;
+  } else if (page.kind === 'future') {
+    content = <FutureWorkspacePage area={page.area} />;
+  } else if (page.kind === 'import-preview' ? identity.can_write_articles : identity.is_superadmin) {
+    content = page.kind === 'admin' ? <AdminPage section={page.section} />
+      : page.kind === 'settings' ? <SettingsPage section={page.section} refresh={refreshSettings} />
+      : <ImportWizardPreview />;
+  } else {
+    content = <WorkspacePageFrame title="Acesso reservado">
+      <p>Esta página requer permissões adicionais.</p>
+      <a className="workspace-back" href={'#' + module}>Voltar ao módulo</a>
+    </WorkspacePageFrame>;
+  }
 
   return <>
     <div className="lacoste-workspace" data-navigation-expanded={navigationExpanded}>
@@ -250,9 +302,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         <nav id="workspace-modules" aria-label="Navegação principal">
           <ModuleLinks activeModule={activeModule} />
         </nav>
-        <SidebarActions canWrite={canBackup} loggingOut={loggingOut}
-          openAdmin={identity.is_superadmin ? () => setAdminOpen(true) : undefined}
-          openSettings={identity.is_superadmin ? () => setSettingsPlatform(platformRef.current) : undefined}
+        <FutureLinks hash={hash} />
+        <SidebarActions canWrite={canBackup} loggingOut={loggingOut} admin={identity.is_superadmin} activePage={page?.kind}
           openData={openData} endSession={() => void endSession()} />
       </aside>
       <header className="top"><div className="top-in">
@@ -275,8 +326,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
       </nav>
       <main id="main">
         {logoutError && <p role="alert">Não foi possível terminar sessão. Tente novamente.</p>}
-        {legacyView ? <Fragment key={view.revision}>{view.content}</Fragment>
-          : <PilotWorkspace module={activeModule} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
+        {content}
       </main>
     </div>
     {markNotice && <div className="mark-notice" role={markNotice.error ? 'alert' : 'status'}>
@@ -297,9 +347,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         <nav aria-label="Navegação lateral">
           <ModuleLinks activeModule={activeModule} onSelect={closeMobileMenu} />
         </nav>
-        <SidebarActions canWrite={canBackup} loggingOut={loggingOut}
-          openAdmin={identity.is_superadmin ? () => { closeMobileMenu(); setAdminOpen(true); } : undefined}
-          openSettings={identity.is_superadmin ? () => { closeMobileMenu(); setSettingsPlatform(platformRef.current); } : undefined}
+        <FutureLinks hash={hash} onSelect={closeMobileMenu} />
+        <SidebarActions canWrite={canBackup} loggingOut={loggingOut} admin={identity.is_superadmin}
+          activePage={page?.kind} onSelect={closeMobileMenu}
           openData={() => { closeMobileMenu(); openData(); }}
           endSession={() => { closeMobileMenu(); void endSession(); }} />
       </div>
@@ -307,9 +357,6 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     {markSelection && <MarksDialog selection={markSelection} manage={identity.is_superadmin}
       onSaved={refreshMarks} close={() => setMarkSelection(null)} />}
     {backupPlatform && <BackupDialog platform={backupPlatform} close={() => setBackupPlatform(null)} />}
-    {identity.is_superadmin && settingsPlatform && <RoutingSettingsDialog platform={settingsPlatform}
-      close={() => setSettingsPlatform(null)} refresh={() => { void platformRef.current?.poll(true); }} />}
-    {identity.is_superadmin && adminOpen && <AdminDialog close={() => setAdminOpen(false)} />}
     <div id="modal-root" />
     <div id="viewer-root" />
     <div id="drawing-overlay">

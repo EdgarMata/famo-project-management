@@ -95,30 +95,7 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
 .lacoste-backup label { display: block; margin: 16px 0; }
 .lacoste-backup label[hidden] { display: none; }
 .lacoste-backup-note { font-size: 13px; margin-bottom: 0; }
-.admin-dialog { width: min(840px, calc(100vw - 24px)); border: 0; padding: 0; }
-dialog.admin-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.admin-dialog > header { flex: none; background: var(--surface); }
-.admin-dialog-body {
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior-y: contain;
-  padding: 0 20px 20px;
-}
-.settings-tabs [aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
-@media (min-width: 721px) {
-  dialog.admin-dialog {
-    inset: 40px 0 auto;
-    margin: 0 auto;
-    max-height: calc(100dvh - 56px);
-  }
-}
-.admin-dialog section { margin-top: 20px; }
 .admin-invite-form label { margin: 8px 0; }
-.admin-dialog th, .admin-dialog td { overflow-wrap: anywhere; }
 .admin-delivery-failed { color: var(--bad); font-weight: 600; }
 
 .theme-picker { position: relative; flex: none; }

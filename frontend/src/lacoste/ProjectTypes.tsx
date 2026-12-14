@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { jsonRequest, type Platform, type ProjectType, type ProjectTypeSettings } from './platform';
+import { loadProjectTypes, saveProjectTypes } from '../catalogue/api';
+import type { ProjectType, ProjectTypeSettings } from './platform';
 
-export function ProjectTypesPanel({ platform, refresh }: { platform: Platform; refresh: () => void }) {
+export function ProjectTypesPanel({ refresh }: { refresh: () => void }) {
   const [saved, setSaved] = useState<ProjectTypeSettings>();
   const [types, setTypes] = useState<ProjectType[]>([]);
   const [error, setError] = useState('');
@@ -10,13 +11,13 @@ export function ProjectTypesPanel({ platform, refresh }: { platform: Platform; r
 
   useEffect(() => {
     const controller = new AbortController();
-    void platform.api<ProjectTypeSettings>('/project-types', { signal: controller.signal }).then(value => {
+    void loadProjectTypes(controller.signal).then(value => {
       if (!controller.signal.aborted) { setSaved(value); setTypes(value.types); }
     }).catch((failure: Error) => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
-  }, [platform]);
+  }, []);
 
   function updateType(id: string, change: Partial<ProjectType>) {
     setTypes(rows => rows.map(row => row.id === id ? { ...row, ...change } : row));
@@ -37,9 +38,7 @@ export function ProjectTypesPanel({ platform, refresh }: { platform: Platform; r
     if (!saved) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await platform.api<ProjectTypeSettings>('/project-types', {
-        method: 'PUT', ...jsonRequest({ revision: saved.revision, types }),
-      });
+      const result = await saveProjectTypes({ revision: saved.revision, types });
       setSaved(result); setTypes(result.types); setNotice('Tipos de projeto guardados.'); refresh();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Não foi possível guardar.');

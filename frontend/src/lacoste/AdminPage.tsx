@@ -1,7 +1,14 @@
 import { PermissionsPanel, UsersPanel } from './AccessAdmin';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
 import { type AdminUser, ApiError, type Invitation, changeInvitation, inviteUser, listAdminUsers, listInvitations } from '../catalogue/api';
+
+import { PreparedSection, WorkspacePageFrame } from './WorkspacePages';
+import type { AdminSection } from './workspaceRoutes';
+
+const sections = {
+  utilizadores: 'Utilizadores', permissoes: 'Permissões', convites: 'Convites', auditoria: 'Auditoria',
+} as const;
 
 const statuses = { pending: 'Pendente', accepted: 'Aceite', expired: 'Expirado', revoked: 'Revogado' };
 const deliveries = { pending: 'Envio pendente', sent: 'Enviado', failed: 'Falha de envio' };
@@ -11,9 +18,20 @@ function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Não foi possível concluir o pedido. Tente novamente.';
 }
 
-export function AdminDialog({ close }: { close: () => void }) {
-  const panel = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<'users' | 'invites' | 'permissions'>('invites');
+export function AdminPage({ section }: { section: AdminSection }) {
+  return <WorkspacePageFrame title="Administração">
+    <nav className="workspace-sections" aria-label="Secções de administração">
+      {(Object.keys(sections) as AdminSection[]).map(id => <a key={id} className="btn"
+        aria-current={section === id ? 'page' : undefined}
+        href={id === 'convites' ? '#administracao' : '#administracao/' + id}>{sections[id]}</a>)}
+    </nav>
+    {section === 'auditoria' ? <PreparedSection title="Auditoria">
+      Consultar os registos de alterações e ações administrativas.
+    </PreparedSection> : <AdminPanel key={section} section={section} />}
+  </WorkspacePageFrame>;
+}
+
+function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,20 +39,10 @@ export function AdminDialog({ close }: { close: () => void }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const current = panel.current;
-    const opener = document.activeElement;
-    current?.showModal();
-    return () => {
-      current?.close();
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (tab === 'permissions') return;
+    if (section === 'permissoes') return;
     const controller = new AbortController();
     const { signal } = controller;
-    const request = tab === 'users'
+    const request = section === 'utilizadores'
       ? listAdminUsers(signal).then(accounts => { if (!signal.aborted) setUsers(accounts); })
       : listInvitations(signal).then(invitations => { if (!signal.aborted) setInvites(invitations); });
     void request.catch((reason: unknown) => {
@@ -43,14 +51,7 @@ export function AdminDialog({ close }: { close: () => void }) {
       if (!signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [tab]);
-
-  function selectTab(next: typeof tab) {
-    if (next === tab) return;
-    setError('');
-    setLoading(next !== 'permissions');
-    setTab(next);
-  }
+  }, [section]);
 
   async function save(action: () => Promise<Invitation>, onSuccess?: () => void) {
     if (busy) return;
@@ -74,23 +75,9 @@ export function AdminDialog({ close }: { close: () => void }) {
     void save(() => inviteUser(email), () => form.reset());
   }
 
-  return <dialog ref={panel} className="card lacoste-backup admin-dialog" aria-labelledby="admin-title"
-    onCancel={(event) => {
-      event.preventDefault();
-      close();
-    }}>
-    <header>
-      <h2 id="admin-title">Administração</h2>
-      <button className="btn ghost" type="button" onClick={close}>Fechar</button>
-    </header>
-    <div className="admin-dialog-body">
+  return <div className="workspace-admin">
     {error && <p role="alert">{error}</p>}
-    <nav className="bar access-tabs" aria-label="Secções de administração">
-      <button className="btn" type="button" aria-pressed={tab === 'users'} disabled={busy} onClick={() => selectTab('users')}>Utilizadores</button>
-      <button className="btn" type="button" aria-pressed={tab === 'permissions'} disabled={busy} onClick={() => selectTab('permissions')}>Permissões</button>
-      <button className="btn" type="button" aria-pressed={tab === 'invites'} disabled={busy} onClick={() => selectTab('invites')}>Convites</button>
-    </nav>
-    {tab === 'invites' && <section aria-labelledby="invite-title">
+    {section === 'convites' && <section aria-labelledby="invite-title">
       <h3 id="invite-title">Convites</h3>
       <form className="bar admin-invite-form" method="post" onSubmit={create}>
         <label>E-mail <input className="in" type="email" name="email" autoComplete="off" maxLength={254} required /></label>
@@ -115,9 +102,8 @@ export function AdminDialog({ close }: { close: () => void }) {
       </div>}
       {!loading && !error && invites.length === 0 && <p>Sem convites.</p>}
     </section>}
-    {tab === 'users' && (loading ? <p role="status">A carregar…</p>
+    {section === 'utilizadores' && (loading ? <p role="status">A carregar…</p>
       : <UsersPanel users={users} onSave={user => setUsers(current => current.map(row => row.id === user.id ? user : row))} />)}
-    {tab === 'permissions' && <PermissionsPanel />}
-    </div>
-  </dialog>;
+    {section === 'permissoes' && <PermissionsPanel />}
+  </div>;
 }
