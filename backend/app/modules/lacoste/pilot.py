@@ -20,7 +20,7 @@ from app.db.session import get_db_session
 from app.modules.catalog.models import Article
 from app.modules.catalog.service import article_query
 from app.modules.identity.dependencies import get_access, require_csrf
-from app.modules.identity.permissions import Access, forbidden, shop_items
+from app.modules.identity.permissions import RECORD_ALL_MARKS, Access, forbidden, shop_items
 from app.modules.lacoste.contract import check_id, internal_id
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.project_types import type_snapshot
@@ -29,7 +29,13 @@ from app.modules.lacoste.routing_config import OperationPole
 
 router = APIRouter(prefix="/pilot", tags=["pilot permissions"])
 PRIVATE = {"Cache-Control": "private, no-store"}
-MARK_ACTIONS = {"record": "marks.record", "flag": "marks.flag", "correct": "marks.correct", "annul": "marks.correct"}
+MARK_ACTIONS = {
+    "record": "marks.record", "record_all": RECORD_ALL_MARKS, "flag": "marks.flag",
+    "correct": "marks.correct", "annul": "marks.correct", "annul_all": "marks.correct",
+}
+BATCH_MARKS = {"record_all", "annul_all"}
+RECORD_MARKS = {"record", "record_all"}
+PREPARATION_STATES = {"", "Orçamento", "Em preparação"}
 
 
 class MarkEvent(Base):
@@ -46,7 +52,7 @@ class MarkEvent(Base):
 
 class MarkCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["record", "flag", "correct", "annul"]
+    action: Literal["record", "record_all", "flag", "correct", "annul", "annul_all"]
     components: list[str] = Field(default_factory=list, max_length=1000)
     reason: str = Field(default="", max_length=500)
     version: str = Field(default="", max_length=80)
@@ -88,6 +94,19 @@ def may_mark(access: Access, action: str, shop: OperationalRecord, item: str, se
         shop.data.get("estado") == "Em produção" and bool(access.routing.pole_for(shop.id, item, sector))
         and access.available("work.read", shop, sector, item) and access.available(action, shop, sector, item)
     )
+
+
+def may_change_mark(access: Access, command: str, shop: OperationalRecord, item: str, sector: str) -> bool:
+    action = MARK_ACTIONS[command]
+    pole = access.routing.pole_for(shop.id, item, sector)
+    if not pole:
+        return False
+    # Keep the original preparation workflow for unmapped projects with global access.
+    if shop.id not in access.poles and (shop.data.get("estado") or "") in PREPARATION_STATES:
+        return access.global_action(action)
+    if not may_mark(access, action, shop, item, sector):
+        return False
+    return command not in BATCH_MARKS or access.scoped(action, shop.id, sector, pole=pole, role="production")
 
 
 def may_view_operation(access: Access, shop: OperationalRecord, item: str, sector: str) -> bool:
@@ -135,9 +154,11 @@ def describe_operations(db: Session, access: Access, shop: OperationalRecord, it
             "completed": [row["id"] for row in eligible if row["id"] in saved],
             "version": data.get("atualizadoEm") or "",
             "can_export": sector == "corte" and may_mark(access, "cut.export", shop, item["uid"], sector),
-            "can_record": may_mark(access, "marks.record", shop, item["uid"], sector),
-            "can_correct": may_mark(access, "marks.correct", shop, item["uid"], sector),
-            "can_flag": can_flag and may_mark(access, "marks.flag", shop, item["uid"], sector),
+            "can_record": may_change_mark(access, "record", shop, item["uid"], sector),
+            "can_record_all": may_change_mark(access, "record_all", shop, item["uid"], sector),
+            "can_correct": may_change_mark(access, "correct", shop, item["uid"], sector),
+            "can_annul_all": may_change_mark(access, "annul_all", shop, item["uid"], sector),
+            "can_flag": can_flag and may_change_mark(access, "flag", shop, item["uid"], sector),
             "flagged": bool(data.get("erroSinalizado")),
             "flag_reason": data.get("erroSinalizado", {}).get("motivo"),
         })
@@ -245,7 +266,8 @@ def save_mark(project: str, item_id: str, sector: str, payload: MarkCommand,
               db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> Response:
     lock_workspace(db)
     shop = db.get(OperationalRecord, ("lojas", check_id(project)))
-    if shop is None or not may_mark(access, MARK_ACTIONS[payload.action], shop, item_id, sector):
+    command = payload.action
+    if shop is None or not may_change_mark(access, command, shop, item_id, sector):
         raise forbidden()
     item = next((row for row in shop_items(shop) if row["uid"] == item_id), None)
     article = article_for(db, item) if item else None
@@ -257,9 +279,9 @@ def save_mark(project: str, item_id: str, sector: str, payload: MarkCommand,
     saved = previous.get("comps", {})
     reason = payload.reason.strip()
     selected = set(payload.components)
-    if selected - eligible or len(selected) != len(payload.components):
+    if selected - eligible or len(selected) != len(payload.components) or (command in BATCH_MARKS and selected):
         raise AppError(status_code=422, code="invalid_components", message="Seleção de componentes inválida para o setor.")
-    if payload.action != "record" and not reason:
+    if command not in RECORD_MARKS and not reason:
         raise AppError(status_code=422, code="reason_required", message="Indique o motivo.")
     if payload.version != (previous.get("atualizadoEm") or ""):
         raise AppError(status_code=409, code="mark_changed", message="A picagem mudou. Atualize e tente novamente.")
@@ -267,12 +289,16 @@ def save_mark(project: str, item_id: str, sector: str, payload: MarkCommand,
     actor = str(access.user.id)
     data = {**previous, "lojaId": project, "itemUid": item_id, "artigoId": item["artigoId"], "setor": sector,
             "atualizadoEm": now}
-    if payload.action == "flag":
+    if command == "flag":
         if selected or not saved or not (access.global_action("marks.flag") or owns_mark(access, saved)):
             raise forbidden()
         data["erroSinalizado"] = {"por": actor, "em": now, "motivo": reason}
     else:
-        if payload.action == "record":
+        if command in RECORD_MARKS:
+            if command == "record_all":
+                selected = eligible - saved.keys()
+                if not selected and not reason:
+                    return Response(status_code=204, headers=PRIVATE)
             if reason or not selected:
                 raise AppError(status_code=422, code="empty_mark", message="Escolha componentes por picar.")
             if selected & saved.keys():
@@ -281,12 +307,14 @@ def save_mark(project: str, item_id: str, sector: str, payload: MarkCommand,
         elif not saved:
             raise AppError(status_code=409, code="no_saved_mark", message="Ainda não existe uma picagem para corrigir.")
         else:
-            if payload.action == "annul" and selected:
+            if command == "annul" and selected:
                 raise AppError(status_code=422, code="invalid_components", message="A anulação remove toda a picagem.")
             data.pop("erroSinalizado", None)
         data["comps"] = {component: saved.get(component, {"em": now, "por": actor}) for component in sorted(selected)}
     data["polo"] = access.routing.pin_pole(project, item_id, sector, access.user.id)
-    action = "annul" if payload.action == "correct" and not selected else payload.action
+    if command in RECORD_MARKS and sector == "corte" and (shop.data.get("estado") or "") in PREPARATION_STATES:
+        shop.data = {**shop.data, "estado": "Em produção"}
+    action = "annul" if command == "correct" and not selected else command
     write_mark_event(db, access.user.id, key, action, reason, previous, data)
     db.commit()
     return Response(status_code=204, headers=PRIVATE)

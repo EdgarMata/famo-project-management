@@ -19,14 +19,20 @@ it('edita a matriz pelo teclado, cancela o rascunho e apresenta o histórico gua
     history: [],
     actions: [
       { key: 'access.manage', label: 'Gerir acessos', area: 'Administração', state: 'fixed',
+        editable_roles: [],
         allowed: { superadmin: true, technical: false, production: false, operator: false } },
       { key: 'marks.record', label: 'Registar picagens', area: 'Picagens', state: 'available',
+        editable_roles: ['technical', 'production', 'operator'],
         allowed: { superadmin: true, technical: false, production: false, operator: true } },
+      { key: 'marks.record_all', label: 'Concluir uma operação em lote', area: 'Picagens', state: 'available',
+        editable_roles: ['production'],
+        allowed: { superadmin: true, technical: false, production: true, operator: false } },
     ],
   };
   vi.mocked(loadMatrix).mockResolvedValue(matrix);
   vi.mocked(saveMatrix).mockResolvedValue({
-    ...matrix, actions: [matrix.actions[0], { ...matrix.actions[1], allowed: { ...matrix.actions[1].allowed, operator: false } }],
+    ...matrix, actions: matrix.actions.map(row => row.key === 'marks.record'
+      ? { ...row, allowed: { ...row.allowed, operator: false } } : row),
     history: [{
       id: 'change', role: 'operator', action: 'marks.record', allowed: false,
       changed_by: 'Admin de teste', changed_at: '2026-12-13T10:00:00Z',
@@ -40,6 +46,10 @@ it('edita a matriz pelo teclado, cancela o rascunho e apresenta o histórico gua
   const superadminMark = table.getByRole('checkbox', { name: 'Registar picagens · Superadmin' });
   expect(superadminMark).toBeChecked();
   expect(superadminMark).toBeDisabled();
+  expect(table.getByRole('checkbox', { name: 'Concluir uma operação em lote · Operador' })).toBeDisabled();
+  const productionBatch = table.getByRole('checkbox', { name: 'Concluir uma operação em lote · Responsável de Produção' });
+  expect(productionBatch).toBeChecked();
+  expect(productionBatch).toBeEnabled();
   const checkbox = table.getByRole('checkbox', { name: 'Registar picagens · Operador' });
   checkbox.focus();
   await user.keyboard('[Space]');

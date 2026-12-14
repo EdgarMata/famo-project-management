@@ -1,14 +1,15 @@
 import { ThemeSelect } from '../components/ThemeSelect';
 import { BrandLogo } from '../components/BrandLogo';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
-import { ApiError, logout, whoAmI, type Identity } from '../catalogue/api';
+import { ApiError, getPilotMarks, logout, savePilotMark, whoAmI, type Identity } from '../catalogue/api';
 import { DrawingViewer } from '../catalogue/Drawings';
 import { AdminDialog } from './AdminDialog';
 import { BackupDialog } from './BackupDialog';
 import { MarksDialog, type MarkSelection } from './MarkActions';
 import { PilotWorkspace } from './PilotWorkspace';
+import type { PickGesture } from './pickGestures';
 import { RoutingSettingsDialog } from './RoutingSettings';
 import { renderMarkup } from './markup';
 import { createPlatform, fileUrl, type Platform } from './platform';
@@ -90,6 +91,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     revision: 0, content: <div className="empty"><h3>A carregar dados…</h3></div>,
   });
   const [markSelection, setMarkSelection] = useState<MarkSelection | null>(null);
+  const [markNotice, setMarkNotice] = useState<{ message: string; error: boolean }>();
+  const [markRevision, setMarkRevision] = useState(0);
   const [viewer, setViewer] = useState<WorkspaceViewer | null>(null);
   const [logoutError, setLogoutError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -104,6 +107,43 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   const [adminOpen, setAdminOpen] = useState(false);
   const [settingsPlatform, setSettingsPlatform] = useState<Platform | null>(null);
 
+  const refreshMarks = useCallback(() => {
+    void platformRef.current?.poll(true);
+    setMarkRevision(value => value + 1);
+  }, []);
+
+  const showMarks = useCallback(async (selection: MarkSelection, gesture: PickGesture = 'open') => {
+    setMarkNotice(undefined);
+    if (gesture === 'open' || !selection.sector) {
+      setMarkSelection(selection);
+      return;
+    }
+
+    try {
+      const operations = await getPilotMarks(selection.project, selection.item);
+      const operation = operations.find(candidate => candidate.sector === selection.sector);
+      if (!operation || !(gesture === 'record_all' ? operation.can_record_all : operation.can_annul_all)) {
+        setMarkSelection(selection);
+        return;
+      }
+      if (gesture === 'annul_all') {
+        setMarkSelection({ ...selection, confirmAnnul: true });
+        return;
+      }
+      if (operation.completed.length === operation.components.length) {
+        setMarkNotice({ message: 'A operação já está concluída.', error: false });
+        return;
+      }
+      await savePilotMark(selection.project, selection.item, operation.sector, {
+        action: 'record_all', version: operation.version,
+      });
+      setMarkNotice({ message: `${selection.title} · ${operation.sector_label} concluída.`, error: false });
+      refreshMarks();
+    } catch (error) {
+      setMarkNotice({ message: error instanceof Error ? error.message : 'Não foi possível concluir o pedido.', error: true });
+    }
+  }, [refreshMarks]);
+
   useEffect(() => {
     const platform = createPlatform(identity, onLogout);
     platformRef.current = platform;
@@ -116,7 +156,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         flushSync(() => setView(previous => ({ revision: previous.revision + 1, content })));
       },
       showViewer: setViewer,
-      showMarks: setMarkSelection,
+      showMarks,
     });
     const diagnostic = window as Window & { lacosteTrial?: unknown };
     if (import.meta.env.DEV && new URLSearchParams(location.search).has('ensaio')) diagnostic.lacosteTrial = workflow.inspect;
@@ -126,7 +166,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
       workflow.close();
       delete diagnostic.lacosteTrial;
     };
-  }, [identity, legacyView, onLogout]);
+  }, [identity, legacyView, onLogout, showMarks]);
 
   useEffect(() => {
     if (initialIdentity.profile_actions === undefined) return;
@@ -140,7 +180,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           && current.can_write_articles === next.can_write_articles
           && current.access_pending === next.access_pending
           && current.profile_actions?.join() === next.profile_actions?.join() ? current : next);
-        if (!next.is_superadmin) { setAdminOpen(false); setSettingsPlatform(null); setBackupPlatform(null); setMarkSelection(null); }
+        if (!next.is_superadmin) { setAdminOpen(false); setSettingsPlatform(null); setBackupPlatform(null); }
       } catch (error) {
         if (!controller.signal.aborted && error instanceof ApiError && error.status === 401) onLogout();
       } finally {
@@ -192,6 +232,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     setBackupPlatform(platformRef.current);
   }
 
+
   return <>
     <div className="lacoste-workspace" data-navigation-expanded={navigationExpanded}>
       <aside className="module-sidebar" onKeyDown={event => {
@@ -235,9 +276,12 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
       <main id="main">
         {logoutError && <p role="alert">Não foi possível terminar sessão. Tente novamente.</p>}
         {legacyView ? <Fragment key={view.revision}>{view.content}</Fragment>
-          : <PilotWorkspace module={activeModule} onLogout={onLogout} />}
+          : <PilotWorkspace module={activeModule} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
       </main>
     </div>
+    {markNotice && <div className="mark-notice" role={markNotice.error ? 'alert' : 'status'}>
+      {markNotice.message} <button type="button" className="btn sm" onClick={() => setMarkNotice(undefined)}>Fechar</button>
+    </div>}
     <dialog ref={mobileMenu} id="workspace-mobile-menu" className="mobile-sidebar" aria-label="Menu de navegação"
       onClick={event => {
         if (event.target === event.currentTarget) closeMobileMenu();
@@ -260,8 +304,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           endSession={() => { closeMobileMenu(); void endSession(); }} />
       </div>
     </dialog>
-    {legacyView && markSelection && <MarksDialog selection={markSelection}
-      onSaved={() => { void platformRef.current?.poll(true); }} close={() => setMarkSelection(null)} />}
+    {markSelection && <MarksDialog selection={markSelection} manage={identity.is_superadmin}
+      onSaved={refreshMarks} close={() => setMarkSelection(null)} />}
     {backupPlatform && <BackupDialog platform={backupPlatform} close={() => setBackupPlatform(null)} />}
     {identity.is_superadmin && settingsPlatform && <RoutingSettingsDialog platform={settingsPlatform}
       close={() => setSettingsPlatform(null)} refresh={() => { void platformRef.current?.poll(true); }} />}

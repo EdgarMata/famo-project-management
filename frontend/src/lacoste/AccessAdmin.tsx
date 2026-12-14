@@ -62,7 +62,7 @@ export function PermissionsPanel() {
             </th>
             {columns.map(role => <td key={role}><label className="permission-check">
               <input type="checkbox" aria-label={`${action.label} · ${draft.roles[role]}`}
-                checked={action.allowed[role]} disabled={busy || role === 'superadmin' || action.state === 'fixed'}
+                checked={action.allowed[role]} disabled={busy || !action.editable_roles.includes(role)}
                 onChange={event => {
                   const allowed = event.currentTarget.checked;
                   setNotice('');
