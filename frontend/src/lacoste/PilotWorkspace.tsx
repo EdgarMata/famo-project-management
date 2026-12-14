@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import {
   ApiError, type PilotItem, type PilotWork, cutListUrl, getPilotWork, updateArticle,
 } from '../catalogue/api';
-import { Operation } from './MarkActions';
+import type { MarkSelection } from './MarkActions';
+import { createPickGestures, type PickGesture } from './pickGestures';
+import { operationPoleBadge } from './routingRules';
 import type { WorkspaceModule } from './workflows';
 
 const headings: Record<WorkspaceModule, string> = {
@@ -41,13 +43,21 @@ function EditTechnical({ item, refresh }: { item: PilotItem; refresh: () => void
   </form> : <button className="btn" onClick={() => { setEditing(true); setError(''); }}>Editar dados técnicos</button>;
 }
 
-export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; onLogout: () => void }) {
+export function PilotWorkspace({ module, onLogout, markRevision, showMarks }: {
+  module: WorkspaceModule; onLogout: () => void; markRevision: number;
+  showMarks: (selection: MarkSelection, gesture: PickGesture) => void;
+}) {
   const [work, setWork] = useState<PilotWork>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [poleFilter, setPoleFilter] = useState('');
   const [sectorFilter, setSectorFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const gestures = useRef(createPickGestures());
+  useEffect(() => {
+    const active = gestures.current;
+    return () => active.clear();
+  }, [module]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -66,7 +76,7 @@ export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; 
     }
     void read();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [onLogout, revision]);
+  }, [onLogout, revision, markRevision]);
 
   const refresh = () => setRevision(value => value + 1);
   const operational = module === 'fabrico' || module === 'producao';
@@ -139,8 +149,23 @@ export function PilotWorkspace({ module, onLogout }: { module: WorkspaceModule; 
           {module === 'producao' && <ul className="access-scopes">{item.operations.map(operation => <li key={operation.sector}>
             {operation.sector_label} · {operation.pole_label || 'Atribuição de polo pendente'}
           </li>)}</ul>}
-          {module === 'fabrico' && item.operations.map(operation => <Operation key={operation.sector}
-            project={project.id} item={item.id} operation={operation} refresh={refresh} />)}
+          {module === 'fabrico' && item.operations.map(operation => {
+            const badge = operationPoleBadge(operation.pole, operation.pole_label, operation.eligible_poles.map(pole => pole.id));
+            const label = `${operation.sector_label} · ${operation.completed.length}/${operation.components.length}`;
+            return <div className="bar" key={operation.sector}>
+              <span className="operation-pick">
+                <span className="operation-pole" title={badge.description}>{badge.label}</span>
+                <button type="button" className="btn pilot-pick" aria-label={`${label} · ${badge.description}`}
+                  onClick={event => {
+                    const selection = { project: project.id, item: item.id, sector: operation.sector,
+                      title: item.reference, shop: project.name };
+                    gestures.current.click(JSON.stringify([project.id, item.id, operation.sector]), event.nativeEvent,
+                      operation.can_record_all || operation.can_annul_all, gesture => showMarks(selection, gesture));
+                  }}>{label}</button>
+              </span>
+              {operation.flagged && <span className="pill">Erro sinalizado</span>}
+            </div>;
+          })}
         </article>)}
     </section>)}
   </div>;

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyRouting, assemblySteps, associateCnc, materialType, mergeCutRows, pieceSteps, type PieceInput, type RoutingSettings } from './routingRules';
+import {
+  applyRouting, assemblySteps, associateCnc, eligibleOperationPoles, materialType, mergeCutRows,
+  operationPoleBadge, pieceSteps, type PieceInput, type RoutingSettings,
+} from './routingRules';
 
 const config: RoutingSettings = {
   revision: 1,
@@ -18,6 +21,18 @@ const config: RoutingSettings = {
 };
 
 describe('gamas atuais e regras configuradas', () => {
+  it('distingue o polo atribuído da elegibilidade em ambos e da atribuição indefinida', () => {
+    const both = ['polo-2', 'polo-1'];
+    expect(operationPoleBadge('polo-1', 'Polo 1', both).label).toBe('Polo 1');
+    expect(operationPoleBadge('polo-2', 'Polo 2', both).label).toBe('Polo 2');
+    expect(operationPoleBadge(undefined, null, both)).toEqual({
+      label: 'Polo 1/2', description: 'Elegível para Polo 1 e Polo 2. Atribuição pendente.',
+    });
+    expect(operationPoleBadge(undefined, null, eligibleOperationPoles(config, 'montagem')).label).toBe('Indefinido');
+    expect(operationPoleBadge(undefined, null, []).label).toBe('Indefinido');
+    expect(operationPoleBadge('polo-3', 'Polo Sul', []).label).toBe('Polo Sul');
+  });
+
   it('mantém a classificação, as condicionais de CNC e orla e a ordem original', () => {
     expect(pieceSteps(config, { placa: 'Melamina', cc: 1 })).toEqual(['corte']);
     expect(pieceSteps(config, { grupo: 'MEL_BRANCO', cf: 1, l1: 'x', cnc: 'X' })).toEqual(['corte', 'orlagem', 'maquinacao']);

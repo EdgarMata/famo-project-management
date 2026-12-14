@@ -21,7 +21,7 @@ export interface Assignment { role: Role; project: string; pole: string; sector:
 export interface Matrix {
   roles: Record<Role, string>;
   history: { id: string; role: Role; action: string; allowed: boolean; changed_by: string; changed_at: string }[];
-  actions: { key: string; area: string; label: string; state: 'fixed' | 'available' | 'pending'; allowed: Record<Role, boolean> }[];
+  actions: { key: string; area: string; label: string; state: 'fixed' | 'available' | 'pending'; allowed: Record<Role, boolean>; editable_roles: Role[] }[];
 }
 export interface ProjectOptions {
   projects: { id: string; name: string; pole: string }[];
@@ -231,7 +231,9 @@ export interface PilotOperation {
   version: string;
   can_export: boolean;
   can_record: boolean;
+  can_record_all: boolean;
   can_correct: boolean;
+  can_annul_all: boolean;
   can_flag: boolean;
   flagged: boolean;
   flag_reason: string | null;
@@ -260,10 +262,11 @@ export const getPilotWork = (signal: AbortSignal) => readJson<PilotWork>('/pilot
 export const cutListUrl = (project: string, pole?: string) =>
   api + pilotProject(project) + '/cut-list' + (pole ? '?pole=' + encodeURIComponent(pole) : '');
 const pilotMarks = (project: string, item: string) => pilotProject(project) + '/items/' + encodeURIComponent(item) + '/marks';
-export const getPilotMarks = (project: string, item: string, signal: AbortSignal) =>
+export const getPilotMarks = (project: string, item: string, signal?: AbortSignal) =>
   readJson<PilotOperation[]>(pilotMarks(project, item), signal);
+export type PilotMarkAction = 'record' | 'record_all' | 'flag' | 'correct' | 'annul' | 'annul_all';
 export const savePilotMark = (project: string, item: string, sector: string, payload: {
-  action: 'record' | 'flag' | 'correct' | 'annul'; components: string[]; reason: string; version: string;
+  action: PilotMarkAction; components?: string[]; reason?: string; version: string;
 }) => mutate(pilotMarks(project, item) + '/' + encodeURIComponent(sector), 'POST', payload);
 
 export const loadRoutingSettings = (signal?: AbortSignal) => readJson<RoutingSettings>('/routing/settings', signal);

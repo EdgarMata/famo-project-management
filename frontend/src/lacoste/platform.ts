@@ -1,5 +1,5 @@
 import type { Identity } from '../catalogue/api';
-import type { RoutingSettings } from './routingRules';
+import { eligibleOperationPoles, type RoutingSettings } from './routingRules';
 
 export type Collection = 'artigos' | 'lojas' | 'picagens' | 'envios';
 export const collections: Collection[] = ['artigos', 'lojas', 'picagens', 'envios'];
@@ -166,8 +166,7 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
     routing: () => state?.routing,
     operationPole(project: string, item: string, sector: string) {
       const explicit = state?.operation_poles?.[project]?.[item]?.[sector];
-      const operation = state?.routing?.operations.find(operation => operation.active && operation.id === sector);
-      const eligible = operation?.poles.filter(id => state?.routing?.poles.some(pole => pole.id === id && pole.active)) ?? [];
+      const eligible = eligibleOperationPoles(state?.routing, sector);
       return explicit ?? (eligible.length === 1 && sector !== 'montagem' && sector !== 'embalagem' ? eligible[0] : undefined);
     },
     db: { doc, collection(collection: Collection) {

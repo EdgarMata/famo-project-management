@@ -1491,6 +1491,53 @@ def test_pilot_scopes_permissions_and_mark_regularization(
             assert operation()["completed"] == []
         assert operator.get(api + "/pilot/projects/piloto-b/items/item-piloto/marks").status_code == 403
 
+        path_a = api + "/pilot/projects/piloto-a/items/item-piloto/marks"
+
+        def operation_a(sector):
+            return next(row for row in admin.get(path_a).json() if row["sector"] == sector)
+
+        montage = operation_a("montagem")
+        for action in ("record_all", "annul_all"):
+            assert mark(operator, "piloto-a", "corte", action).status_code == 403
+            assert mark(manager, "piloto-a", "montagem", action).status_code == 403
+        assert assign(manager_user.id, [{"role": "production", "pole": "polo-1", "sector": "corte"}]).status_code == 200
+        for action in ("record_all", "annul_all"):
+            assert mark(manager, "piloto-a", "montagem", action).status_code == 403
+        assert change("marks.correct", "technical", False, True).status_code == 200
+        assert assign(manager_user.id, [
+            {"role": "production", "pole": "polo-2"},
+            {"role": "technical", "project": "piloto-a"},
+        ]).status_code == 200
+        assert mark(manager, "piloto-a", "montagem", "annul_all", reason="Fora do âmbito de produção").status_code == 403
+        assert change("marks.correct", "technical", True, False).status_code == 200
+        assert assign(manager_user.id, [{"role": "production", "pole": "polo-1", "sector": "montagem"}]).status_code == 200
+        assert change("marks.record_all", "operator", False, True).status_code == 403
+        assert change("marks.record_all", "production", True, False).status_code == 200
+        assert mark(manager, "piloto-a", "montagem", "record_all").status_code == 403
+        assert change("marks.record_all", "production", False, True).status_code == 200
+        manager_op = manager.get(path_a).json()[0]
+        assert manager_op["can_record_all"] and manager_op["can_annul_all"] and not manager_op["can_record"]
+        assert mark(manager, "piloto-a", "montagem", "record_all", ["m1"]).status_code == 422
+        assert mark(admin, "piloto-a", "montagem", "record", ["m1"], version=montage["version"]).status_code == 204
+        with create_session_factory(auth_engine)() as db:
+            previous = db.get(OperationalRecord, ("picagens", "piloto-a~item-piloto~montagem")).data["comps"]["m1"]
+        assert mark(manager, "piloto-a", "montagem", "record_all", version=montage["version"]).status_code == 409
+        assert mark(manager, "piloto-a", "montagem", "record_all", version=operation_a("montagem")["version"]).status_code == 204
+        montage = operation_a("montagem")
+        assert montage["completed"] == ["m1", "__art"] and operation_a("embalagem")["completed"] == []
+        assert mark(manager, "piloto-a", "montagem", "record_all", version=montage["version"]).status_code == 204
+        assert mark(manager, "piloto-a", "montagem", "annul_all", version=montage["version"]).status_code == 422
+        assert mark(manager, "piloto-a", "montagem", "annul_all", reason="Repetir montagem",
+                    version=montage["version"]).status_code == 204
+        assert operation_a("montagem")["completed"] == []
+        with create_session_factory(auth_engine)() as db:
+            batch = {row.action: row for row in db.scalars(select(MarkEvent).where(
+                MarkEvent.actor_id == manager_user.id, MarkEvent.mark_id == "piloto-a~item-piloto~montagem",
+            ))}
+            assert batch["record_all"].result["comps"]["m1"] == previous
+            assert batch["annul_all"].previous["comps"]["__art"]["por"] == str(manager_user.id)
+            assert batch["annul_all"].result["comps"] == {} and batch["annul_all"].reason == "Repetir montagem"
+
         # A full shipment still completes eligible components and undo preserves manual marks.
         marks_path = api + "/pilot/projects/piloto-b/items/item-piloto/marks"
         corte = next(row for row in admin.get(marks_path).json() if row["sector"] == "corte")
@@ -1511,6 +1558,15 @@ def test_pilot_scopes_permissions_and_mark_regularization(
             audit = list(db.scalars(select(MarkEvent).where(MarkEvent.actor_id == admin_user.id)))
             assert {"record", "flag", "correct", "annul", "shipment", "shipment_undo"} == {row.action for row in audit}
             assert all(row.reason for row in audit if row.action != "record")
+
+        # The first audited cut keeps the original transition out of preparation.
+        prepare = api + "/pilot/projects/piloto-tecnico/items/item-piloto"
+        assert admin.put(prepare + "/operations/corte/pole", headers=_invitation_headers(admin),
+                         json={"pole": "polo-2"}).status_code == 204
+        assert mark(operator, "piloto-tecnico", "corte", "record", ["c1"]).status_code == 403
+        assert mark(admin, "piloto-tecnico", "corte", "record", ["c1"]).status_code == 204
+        with create_session_factory(auth_engine)() as db:
+            assert db.get(OperationalRecord, ("lojas", "piloto-tecnico")).data["estado"] == "Em produção"
     finally:
         with auth_engine.begin() as conn:
             conn.execute(RoutingSettings.__table__.update().values(
@@ -1519,8 +1575,10 @@ def test_pilot_scopes_permissions_and_mark_regularization(
             conn.execute(delete(OperationPole).where(OperationPole.project.in_(projects)))
             conn.execute(delete(ProjectPole).where(ProjectPole.project.in_(projects)))
             conn.execute(delete(OperationalRecord).where(OperationalRecord.id.in_([
-                *projects, "piloto-a~item-piloto~corte", "piloto-b~item-piloto~corte", "piloto-b~item-piloto~montagem",
+                *projects, "piloto-a~item-piloto~corte", "piloto-a~item-piloto~montagem",
+                "piloto-b~item-piloto~corte", "piloto-b~item-piloto~montagem",
                 "pilot-admin-shipment", "pilot-admin-reversal", "piloto-b~item-piloto~embalagem",
+                "piloto-tecnico~item-piloto~corte",
             ])))
             for action in ("marks.record", "drawings.read"):
                 conn.execute(RolePermission.__table__.update().where(

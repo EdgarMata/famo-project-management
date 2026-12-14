@@ -6,8 +6,9 @@
  */
 import type { Selection } from '../catalogue/Drawings';
 import { cutListUrl } from '../catalogue/api';
-import { applyRouting, associateCnc, materialLabels as TIPO_LBL, materialType as tipoMaterial, mergeCutRows, pieceSteps } from './routingRules';
+import { applyRouting, associateCnc, eligibleOperationPoles, materialLabels as TIPO_LBL, materialType as tipoMaterial, mergeCutRows, operationPoleBadge, pieceSteps } from './routingRules';
 import type { MarkSelection } from './MarkActions';
+import { createPickGestures, type PickGesture } from './pickGestures';
 import type { Platform } from './platform';
 import { fileUrl } from './platform';
 import { putMarkup } from './markup';
@@ -29,12 +30,13 @@ interface WorkflowOptions {
   showModule: (module: WorkspaceModule) => void;
   showContent: (html: string) => void;
   showViewer: (viewer: WorkspaceViewer) => void;
-  showMarks: (selection: MarkSelection) => void;
+  showMarks: (selection: MarkSelection, gesture: PickGesture) => void;
 }
 
 export function mountWorkflows({ platform, canWrite, actions, myId, showModule, showContent, showViewer, showMarks }: WorkflowOptions) {
   const scope = new AbortController();
   const timers = new Set<number>();
+  const pickGestures = createPickGestures();
   const listen = (target: EventTarget, name: string, handler: EventListener) =>
     target.addEventListener(name, handler, { signal: scope.signal });
   const later = (callback: () => void, delay: number) => {
@@ -290,7 +292,7 @@ async function authorizeCutExport() {
   catch { toast("Sem permissão para exportar a lista de corte."); return false; }
 }
 const CUT_ACTIONS = new Set(["centros-maq","copiar-prod","criar-lista","export-codigos","export-prod","falta-copy","pdf-codigos"]);
-const MARK_ACTIONS = new Set(["pick","pick-all","pick-none","item-fab","envios"]);
+const MARK_ACTIONS = new Set(["pick-all","envios"]);
 const roBloq = act => act && (
   actions && (CUT_ACTIONS.has(act) && !actions.includes("cut.export")
     || MARK_ACTIONS.has(act) && !actions.includes("marks.record"))
@@ -437,6 +439,7 @@ const sortedLojas = () => Object.values(S.lojas).sort((a,b)=>(a.dataEntrega||"99
 /* ---------- routing & render ---------- */
 let pendingRender = false;
 function route(){
+  pickGestures.clear();
   const h = location.hash.replace("#","");
   if (h.startsWith("artigo-")){ S.view = "artigo"; S.id = h.slice(7); }
   else if (h.startsWith("loja-")){ S.view = "loja"; S.id = h.slice(5); }
@@ -833,24 +836,27 @@ const poleName = id => platform.routing()?.poles.find(pole => pole.id === id)?.n
 const locate = (project, item, sector) => platform.operationPole(project, item, sector);
 const operationPoleText = (project, item, sector) =>
   poleName(locate(project, item, sector)) || "Atribuição de polo pendente";
+function usesOperationMarks(project) {
+  return platform.projectPole(project) || S.lojas[project]?.estado === "Em produção";
+}
 const poleMatches = (filter, pole) => !filter || (filter === "pending" ? !pole : filter === pole);
 const poleFilter = (action, selected) => `<select class="in" data-act="${action}" aria-label="Filtrar polo">
   <option value="">Todos os polos</option>
   ${(platform.routing()?.poles || []).map(pole => `<option value="${esc(pole.id)}" ${pole.id === selected ? "selected" : ""}>${esc(pole.name)}</option>`).join("")}
   <option value="pending" ${selected === "pending" ? "selected" : ""}>Atribuição pendente</option>
 </select>`;
-function usesOperationMarks(project, item, sector) {
-  return platform.projectPole(project) || S.lojas[project]?.estado === "Em produção"
-    || (platform.routing() && sector && !locate(project, item, sector));
+function pickButton(l, it, c, sector, label, style = ""){
+  const pole = locate(l.id, it.uid, sector);
+  const badge = operationPoleBadge(pole, poleName(pole), eligibleOperationPoles(platform.routing(), sector));
+  const name = `${setorT(sector)}: ${c.done} de ${c.need} componentes · ${badge.description}`;
+  const id = "pick-" + encodeURIComponent(JSON.stringify([l.id, it.uid, sector]));
+  return `<span class="operation-pick"><span class="operation-pole" title="${esc(badge.description)}">${esc(badge.label)}</span>
+    <button id="${id}" class="sb ${c.st} ${style}" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${sector}" title="${esc(name)}" aria-label="${esc(name)}">${label}</button></span>`;
 }
 function sectorCell(l, it, st, k){
   const c = st.per[k];
   if (c.st === "na") return `<td class="pc na">·</td>`;
-  const lbl = c.st === "done" ? "✓" : `${c.done}/${c.need}`;
-  const hint = usesOperationMarks(l.id, it.uid, k) ? "" : "\n1 clique: abrir · 2 cliques: marcar feito · 3 cliques: anular";
-  const location = operationPoleText(l.id, it.uid, k);
-  return `<td class="pc"><button class="sb ${c.st}" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${k}" title="${esc(setorT(k))}: ${c.done} de ${c.need} componentes · ${esc(location)}${hint}">${lbl}</button>
-    ${!locate(l.id, it.uid, k) ? '<small class="muted">Polo pendente</small>' : ""}</td>`;
+  return `<td class="pc">${pickButton(l, it, c, k, c.st === "done" ? "✓" : `${c.done}/${c.need}`)}</td>`;
 }
 // Projeto 100% enviada para o Polo 1: todos os artigos com a quantidade toda enviada
 function lojaFab100(l){
@@ -888,10 +894,10 @@ function vFabrico(){
     <div class="mrow"><b style="flex:1">${esc(setorT(S.fabSetor))} · ${rows.filter(r=>r.c.st!=="done").length} por fazer</b><label class="muted" style="font-size:13px"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Concluídos</label></div>
     ${rows.length ? `<div class="mlist">${rows.map(r => { const d = dueInfo(r.l); return `
       <div class="mcard">
-        <button class="mi-top" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}">${miniThumb(r.a)}<div class="mi-txt"><span class="ref">${esc(r.a.ref)}</span><div class="mi-nome">${esc(r.a.nome)}</div><div class="due ${d.cls}">${esc(r.l.nome)} · ${fmtDate(r.it.dataEntrega||r.l.dataEntrega)} · ${esc(operationPoleText(r.l.id, r.it.uid, S.fabSetor))}</div></div><span class="mqtyb">×${fmt(num(r.it.qtd))}</span></button>
-        <div class="mrow"><button class="sb ${r.c.st}" data-act="pick" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}" style="min-width:64px">${r.c.st==="done"?"✓":r.c.done+"/"+r.c.need}</button><span style="flex:1"></span>
+        <button class="mi-top" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}">${miniThumb(r.a)}<div class="mi-txt"><span class="ref">${esc(r.a.ref)}</span><div class="mi-nome">${esc(r.a.nome)}</div><div class="due ${d.cls}">${esc(r.l.nome)} · ${fmtDate(r.it.dataEntrega||r.l.dataEntrega)}</div></div><span class="mqtyb">×${fmt(num(r.it.qtd))}</span></button>
+        <div class="mrow">${pickButton(r.l, r.it, r.c, S.fabSetor, r.c.st === "done" ? "✓" : `${r.c.done}/${r.c.need}`)}<span style="flex:1"></span>
           ${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : !locate(r.l.id, r.it.uid, S.fabSetor)
-          ? '<span class="muted">Atribuição pendente</span>' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</div>
+          ? '' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</div>
       </div>`; }).join("")}</div>` : `<div class="mempty">Nada pendente em ${esc(setorT(S.fabSetor))}.</div>`}`;
     return head + `
     <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
@@ -903,10 +909,10 @@ function vFabrico(){
       <tbody>${rows.map(r=>{ const d = dueInfo(r.l); return `<tr>
         <td>${miniThumb(r.a)}</td><td><b>${esc(r.l.nome)}</b></td><td>${fmtDate(r.it.dataEntrega||r.l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></td>
         <td><button class="linkbtn" data-act="item-fab" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}"><span class="mono">${esc(r.a.ref)}</span> ${esc(r.a.nome)}</button></td><td class="num">${fmt(num(r.it.qtd))}</td>
-        <td><button class="sb ${r.c.st}" data-act="pick" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">${r.c.done}/${r.c.need}</button></td>
+        <td>${pickButton(r.l, r.it, r.c, S.fabSetor, `${r.c.done}/${r.c.need}`)}</td>
         <td>${faseHtml(r.st)}</td>
         <td style="text-align:right">${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : !locate(r.l.id, r.it.uid, S.fabSetor)
-          ? '<span class="muted">Atribuição pendente</span>' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</td></tr>`; }).join("")}</tbody></table></div>`
+          ? '' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</td></tr>`; }).join("")}</tbody></table></div>`
       : `<div class="card empty"><h3>Nada pendente em ${esc(setorT(S.fabSetor))}</h3><p>Os artigos dos projetos ativos que passam por este setor já estão picados, ou ainda não têm processo definido.</p></div>`}`;
   }
   if (!S.fabLoja || !S.lojas[S.fabLoja] || !all.includes(S.lojas[S.fabLoja])) S.fabLoja = (ativas[0] || all[0]).id;
@@ -928,13 +934,16 @@ function vFabrico(){
   ${hist ? `<div class="mrow"><span class="pill p-env">✓ 100% enviada para o Polo 1</span>${ult ? `<span class="muted" style="font-size:13px">Último envio ${fmtDT(ult)}</span>` : ""}</div>` : ""}
   ${itens.length && !hist ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}
   ${!itens.length ? `<div class="mempty">Este projeto ainda não tem artigos.</div>` : !vis.length ? `<div class="mempty">${ftab==="enviados" ? "Ainda não há artigos enviados." : "Todos os artigos já foram enviados."}</div>` : `
-  <p class="mhint">Toque num setor: 1× abre · 2× marca feito · 3× anula</p>
+  <p class="mhint">Toque num setor para abrir os componentes.</p>
   <div class="mlist">${vis.map(({it,a,st}) => { const ls = envList(l.id, it.uid), e = enviado(l.id, it.uid), u = ls.filter(x => num(x.qtd) > 0).pop(); return `
     <div class="mcard">
       <button class="mi-top" data-act="item-fab" data-l="${esc(l.id)}" data-u="${esc(it.uid)}">${miniThumb(a)}<div class="mi-txt"><span class="ref">${esc(a.ref)}</span><div class="mi-nome">${esc(a.nome)}</div></div><span class="mqtyb">×${fmt(num(it.qtd))}</span></button>
       <div class="mrow">${faseHtml(st)}${ls.length ? `<button class="envbtn due ${e >= num(it.qtd) ? "far" : "soon"}" data-act="envios" data-l="${esc(l.id)}" data-u="${esc(it.uid)}">Polo 1: ${fmt(e)}/${fmt(num(it.qtd))}${u ? " · " + fmtDT(u.em) : ""} ▸</button>` : ""}</div>
       ${st.tot ? `<div class="mprog"><span class="prog"><i style="width:${Math.round(st.pct*100)}%"></i></span><b>${Math.round(st.pct*100)}%</b></div>` : ""}
-      <div class="mchips">${SETORES.filter(x => st.per[x.k].st !== "na").map(x => { const c = st.per[x.k]; return `<button class="sb ${c.st} mchip" data-act="pick" data-l="${esc(l.id)}" data-u="${esc(it.uid)}" data-s="${x.k}" title="${esc(x.t)}"><span class="k">${esc(x.a)}</span><span class="v">${c.st==="done"?"✓":c.done+"/"+c.need}</span></button>`; }).join("")}</div>
+      <div class="mchips">${SETORES.filter(x => st.per[x.k].st !== "na").map(x => {
+        const c = st.per[x.k];
+        return pickButton(l, it, c, x.k, `<span class="k">${esc(x.a)}</span><span class="v">${c.st === "done" ? "✓" : c.done + "/" + c.need}</span>`, "mchip");
+      }).join("")}</div>
     </div>`; }).join("")}</div>`}`;
   return head + `
   <div class="bar">
@@ -965,21 +974,18 @@ function itemFabModal(lojaId, uid){
   const l = S.lojas[lojaId], it = findItem(lojaId, uid); if (!l || !it) return;
   const a = S.artigos[it.artigoId]; if (!a) return;
   const comps = compsOf(a);
-  const mapped = usesOperationMarks(lojaId, uid) || comps.some(component =>
-    component.processo.some(sector => usesOperationMarks(lojaId, uid, sector)));
   const rowsCorte = a.codigos || [];
   const qItem = num(it.qtd);
-  // estado: setor -> {compUid: {em,por}} ; edits guardados à parte
-  const base = {}; SETORES.forEach(x => base[x.k] = clean((S.picks[pickId(lojaId, uid, x.k)]||{}).comps || {}));
-  const cur = clean(base);
+  const cur = {};
+  SETORES.forEach(x => cur[x.k] = (S.picks[pickId(lojaId, uid, x.k)] || {}).comps || {});
   const fmtTs = ts => { const d = new Date(ts); return isNaN(d) ? "" : d.toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
   const m = openModal(`<header><h2><span class="mono">${esc(a.ref)}</span> · ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
     <div class="bar"><span class="muted">${esc(a.nome||"")} · <b>${fmt(qItem)}</b> un. neste projeto · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</span><span class="grow"></span>${(a.desenhosGerais||[]).length ? `<button class="btn sm" id="if-geral">Ver desenho geral</button>` : ""}<span id="if-prog"></span></div>
     <div class="ifab" id="if-list"></div>
-    <p class="muted" style="margin:0;font-size:12px">${mapped ? "Abra um setor para registar, corrigir ou anular picagens." : "Clique num setor para o marcar como executado (verde). As alterações ficam a laranja até gravar."}</p>
+    <p class="muted" style="margin:0;font-size:12px">Abra um setor para registar, corrigir ou anular picagens.</p>
   </div>
-  <footer>${mapped ? '<button class="btn pri" id="if-marks">Gerir picagens</button>' : '<button class="btn" id="if-all">Marcar tudo</button>'}<button class="btn pri" id="if-envio">Envio para Polo 1</button><span class="muted" style="font-size:12.5px">${(() => { const e = enviado(lojaId, uid); return e ? `Já enviados: <b>${fmt(e)}</b> de ${fmt(qItem)}` : ""; })()}</span><button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button><button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}${enviado(lojaId, uid) > 0 ? `<button class="btn danger" id="if-anular">Anular envio</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Cancelar</button>${mapped ? "" : '<button class="btn pri big" id="if-save">Gravar</button>'}</footer>`, "wide");
+  <footer><button class="btn pri" id="if-marks">Gerir picagens</button><button class="btn pri" id="if-envio">Envio para Polo 1</button><span class="muted" style="font-size:12.5px">${(() => { const e = enviado(lojaId, uid); return e ? `Já enviados: <b>${fmt(e)}</b> de ${fmt(qItem)}` : ""; })()}</span><button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button><button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}${enviado(lojaId, uid) > 0 ? `<button class="btn danger" id="if-anular">Anular envio</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Cancelar</button></footer>`, "wide");
   const draw = () => {
     let tot = 0, done = 0;
     putMarkup($("#if-list", m), comps.map(c => {
@@ -990,8 +996,8 @@ function itemFabModal(lojaId, uid){
       return `<div class="ifab-row ${c.conjunto?"conj":""} ${steps.length && nDone===steps.length?"done":""}">
         <div><div class="pn">${c.conjunto ? "Artigo completo (conjunto)" : esc(r.peca || c.nome)}</div>
           <div class="ps">${c.conjunto ? `${fmt(qItem)} un.` : `${esc(r.obs||"")}${r.obs?" · ":""}${esc(r.placa||"")}${maqsOf(r.modulo).length ? ` · <b>CNC: ${maqsOf(r.modulo).join(" / ")}</b>` : ""} · ${fmt(c.qtd)}/un. → <b>${fmt(c.qtd * qItem)}</b> peças${(() => { const ce = compEnviado(lojaId, uid, c.uid); return ce ? ` · <span style="color:var(--accent);font-weight:600">Polo 1: ${fmt(ce)} enviadas</span>` : ""; })()}`}</div></div>
-        <div class="steps">${steps.length ? steps.map((k,j) => { const on = !!cur[k][c.uid], chg = !!base[k][c.uid] !== on; const info = on && cur[k][c.uid].em ? fmtTs(cur[k][c.uid].em) : "";
-            return `${j?'<span class="ar">›</span>':""}<button class="step ${on?"on":""} ${chg?"chg":""}" data-k="${k}" data-c="${esc(c.uid)}" title="${esc(setorT(k))}${info?" · "+info:""}"><span class="ck">${on?"✓":""}</span>${esc(setorT(k))}</button>`; }).join("")
+        <div class="steps">${steps.length ? steps.map((k,j) => { const on = !!cur[k][c.uid]; const info = on && cur[k][c.uid].em ? fmtTs(cur[k][c.uid].em) : "";
+            return `${j?'<span class="ar">›</span>':""}<button class="step ${on?"on":""}" data-k="${k}" data-c="${esc(c.uid)}" title="${esc(setorT(k))}${info?" · "+info:""}"><span class="ck">${on?"✓":""}</span>${esc(setorT(k))}</button>`; }).join("")
           : `<span class="muted">Sem gama operatória definida</span>`}</div>
         <div>${di >= 0 ? `<button class="btn sm" data-dw="${di}">Ver desenho</button>` : `<span class="muted" style="font-size:11.5px">${c.conjunto ? "" : "sem desenho"}</span>`}</div>
       </div>`; }).join("") || `<div class="empty">Este artigo ainda não tem lista de corte.</div>`);
@@ -1000,8 +1006,7 @@ function itemFabModal(lojaId, uid){
   draw();
   $("#if-list", m).addEventListener("click", e => {
     const b = e.target.closest(".step");
-    if (b && mapped) { openMappedMarks(lojaId, uid, b.dataset.k); return; }
-    if (b){ const k = b.dataset.k, c = b.dataset.c; if (cur[k][c]) delete cur[k][c]; else cur[k][c] = base[k][c] || {em: new Date().toISOString(), por: myId}; draw(); return; }
+    if (b) { pickClicks(lojaId, uid, b.dataset.k, e); return; }
     const d = e.target.closest("[data-dw]"); if (d) viewDrawing("componentes", +d.dataset.dw, a.id);
   });
   $("#if-envio", m).onclick = () => envioDialog(lojaId, uid);
@@ -1010,20 +1015,7 @@ function itemFabModal(lojaId, uid){
   $("#if-etq", m).onclick = () => envioDialog(lojaId, uid, true);
   $("#if-reg", m).onclick = () => envioDialog(lojaId, uid, false, true);
   if ($("#if-hist", m)) $("#if-hist", m).onclick = () => enviosDialog(lojaId, uid);
-  if (mapped) {
-    $("#if-marks", m).onclick = () => openMappedMarks(lojaId, uid);
-    return;
-  }
-  $("#if-all", m).onclick = () => { const now = new Date().toISOString(); comps.forEach(c => c.processo.forEach(k => { if (!cur[k][c.uid]) cur[k][c.uid] = {em: now, por: myId}; })); draw(); };
-  $("#if-save", m).onclick = () => {
-    let n = 0;
-    for (const x of SETORES){
-      const k = x.k;
-      if (JSON.stringify(Object.keys(base[k]).sort()) === JSON.stringify(Object.keys(cur[k]).sort())) continue;
-      savePick(lojaId, it, k, cur[k]); n++;
-    }
-    closeModal(); render(true); toast(n ? `Gravado: ${a.ref} · ${l.nome}` : "Sem alterações.");
-  };
+  $("#if-marks", m).onclick = () => pickModal(lojaId, uid);
 }
 // ---- Envio para Polo 1 ----
 const IMPRESSORA = "HP Logistica";   // impressora das folhas de envio (A5)
@@ -1307,72 +1299,17 @@ function marcarEmProducao(l){
   const c = clean(l); c.id = l.id; c.estado = "Em produção"; saveLoja(c);
 }
 function findItem(lojaId, uid){ const l = S.lojas[lojaId]; return l && (l.itens||[]).find(i => i.uid === uid); }
-// Células dos setores: 1 clique abre a janela · 2 cliques marca o setor como feito · 3 cliques anula o que está marcado
-const PICK_CLICK_MS = 380;
-const pickClk = {};
-function openMappedMarks(lojaId, uid, setor) {
+function pickModal(lojaId, uid, setor, gesture = "open"){
   const shop = S.lojas[lojaId], item = findItem(lojaId, uid);
   if (!shop || !item) return;
   closeModal();
-  showMarks({ project: lojaId, item: uid, sector: setor, title: S.artigos[item.artigoId]?.ref || uid, shop: shop.nome });
+  showMarks({ project: lojaId, item: uid, sector: setor, title: S.artigos[item.artigoId]?.ref || uid, shop: shop.nome }, gesture);
 }
-function pickClicks(lojaId, uid, setor){
-  if (usesOperationMarks(lojaId, uid, setor)) return openMappedMarks(lojaId, uid, setor);
-  const key = lojaId + "|" + uid + "|" + setor;
-  const c = pickClk[key] || (pickClk[key] = {n: 0, t: null});
-  c.n++; clearTimeout(c.t);
-  if (c.n >= 3){ delete pickClk[key]; pickNone(lojaId, uid, setor); return; }
-  c.t = later(() => {
-    const n = c.n; delete pickClk[key];
-    if (n === 1) pickModal(lojaId, uid, setor);
-    else pickAll(lojaId, uid, setor);
-  }, PICK_CLICK_MS);
+function pickClicks(lojaId, uid, setor, event){
+  pickGestures.click(JSON.stringify([lojaId, uid, setor]), event,
+    actions?.includes("marks.record_all") || actions?.includes("marks.correct"),
+    gesture => pickModal(lojaId, uid, setor, gesture));
 }
-function pickNone(lojaId, uid, setor){
-  const it = findItem(lojaId, uid); if (!it) return; const a = S.artigos[it.artigoId];
-  const cur = (S.picks[pickId(lojaId, uid, setor)]||{}).comps || {};
-  if (!Object.keys(cur).length){ toast(`${a.ref} · ${setorT(setor)}: não havia nada marcado.`); return; }
-  savePick(lojaId, it, setor, {}); render(true);
-  toast(`${a.ref} · ${setorT(setor)}: marcação anulada.`);
-}
-function pickAll(lojaId, uid, setor){
-  if (usesOperationMarks(lojaId, uid, setor)) return openMappedMarks(lojaId, uid, setor);
-  const it = findItem(lojaId, uid); if (!it) return; const a = S.artigos[it.artigoId];
-  const cur = clean((S.picks[pickId(lojaId, uid, setor)]||{}).comps || {});
-  const now = new Date().toISOString();
-  compsOf(a).filter(c => c.processo.includes(setor)).forEach(c => { if (!cur[c.uid]) cur[c.uid] = {em: now, por: myId}; });
-  savePick(lojaId, it, setor, cur); render(true);
-  toast(`${a.ref} · ${setorT(setor)} concluído.`);
-}
-async function pickModal(lojaId, uid, setor){
-  const l = S.lojas[lojaId], it = findItem(lojaId, uid); if (!it) return;
-  const a = S.artigos[it.artigoId];
-  const need = compsOf(a).filter(c => c.processo.includes(setor));
-  const cur = clean((S.picks[pickId(lojaId, uid, setor)]||{}).comps || {});
-  const fmtTs = ts => ts ? new Date(ts).toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "";
-  const m = openModal(`<header><h2>${esc(setorT(setor))} · ${esc(a.ref)}</h2><button class="btn ghost" data-close>✕</button></header>
-  <div class="body">
-    <div class="muted">${esc(a.nome)} · ${esc(l.nome)} · ${fmt(num(it.qtd))} un. · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</div>
-    <div id="pk-rows">${need.map(c=>`<label class="pkrow" for="pk-${esc(c.uid)}">
-      <input type="checkbox" id="pk-${esc(c.uid)}" data-u="${esc(c.uid)}" ${cur[c.uid]?"checked":""}>
-      <span><b>${esc(c.nome)}</b><br><span class="muted">${c.conjunto ? "etapa do conjunto" : `${fmt(c.qtd)} por artigo · ${fmt(c.qtd*num(it.qtd))} no total`}</span></span>
-      <span class="who">${cur[c.uid] ? `✓ ${fmtTs(cur[c.uid].em)}<br><span data-por="${esc(cur[c.uid].por||"")}"></span>` : "por fazer"}</span></label>`).join("")}</div>
-  </div>
-  <footer><button class="btn" id="pk-all">Marcar todos</button><span style="flex:1"></span><button class="btn" data-close>Cancelar</button><button class="btn pri big" id="pk-save">Gravar picagem</button></footer>`);
-  $("#pk-all", m).onclick = () => $$("#pk-rows input", m).forEach(i => i.checked = true);
-  $("#pk-save", m).onclick = () => {
-    const now = new Date().toISOString(); const out = {};
-    $$("#pk-rows input", m).forEach(i => { if (i.checked) out[i.dataset.u] = cur[i.dataset.u] || {em: now, por: myId}; });
-    savePick(lojaId, it, setor, out); closeModal(); render(true);
-    toast(`Picagem gravada: ${a.ref} · ${setorT(setor)} (${Object.keys(out).length}/${need.length}).`);
-  };
-  const ids = [...new Set(Object.values(cur).map(x => x.por).filter(Boolean))];
-  if (user && ids.length){
-    const ps = await user.profiles(ids);
-    $$("[data-por]", m).forEach(sp => { const p = ps[sp.dataset.por]; sp.textContent = (p && p.name) || ""; });
-  }
-}
-
 /* ---------- view: Produção ---------- */
 // artigos de uma loja que ficam fora do plano de corte (chave loja~item)
 const prodInc = (l, it) => !S.prodExcl.has(l.id + "~" + it.uid);
@@ -2689,8 +2626,8 @@ listen(document, "click", async e => {
     case "fsetor": S.fabSetor = t.dataset.s; render(true); break;
     case "item-fab": itemFabModal(t.dataset.l, t.dataset.u); break;
     case "envios": enviosDialog(t.dataset.l, t.dataset.u); break;
-    case "pick": pickClicks(t.dataset.l, t.dataset.u, t.dataset.s); break;
-    case "pick-all": pickAll(t.dataset.l, t.dataset.u, t.dataset.s); break;
+    case "pick": pickClicks(t.dataset.l, t.dataset.u, t.dataset.s, e); break;
+    case "pick-all": pickModal(t.dataset.l, t.dataset.u, t.dataset.s, "record_all"); break;
     case "proc-col": { const c = clean(a); c.id = a.id; const k = t.dataset.s; const rows = c.codigos||[]; const on = !(rows.length && rows.every(r => (r.processo||[]).includes(k)));
       rows.forEach(r => { const p = new Set(r.processo||[]); if (on) p.add(k); else p.delete(k); manualSteps(r, "processo", sortSet([...p])); }); saveArtigo(c); render(true); break; }
     case "prod-loja": S.prodSel = new Set([t.dataset.id]); location.hash = "#producao"; break;
@@ -2846,12 +2783,13 @@ return {
   inspect: { S, db, assets, busy, queue, saveArtigo, saveLoja, scanProgramas, importPasta, needXLSX, num, route, render,
     cols: COLS, setores: SETORES, refFromFolder, normPeca, applyCodes, rowsToCodes, pdfListaRows,
     prodData, corteAoa, corteItensAoa, matCode, compsOf, pickId, savePick, findItem, lojaDrop, compDoDesenho,
-    closeModal, MOBILE, viewDrawing, uploadDrawings, centrosMaqModal, pickAll, pickNone, pickModal, itemStatus,
+    closeModal, MOBILE, viewDrawing, uploadDrawings, centrosMaqModal, pickModal, itemStatus,
     envioDialog, enviado, compEnviado, anularDialog, enviosDialog, needPdf, criarListaModal, pickClicks,
     vFabrico, vProducao, setorT, corteLojaAoa, corteDocPdf, loadPdfTable, rotaOf, prodSheets,
     COLS, SETORES, lsGet, lsSet, matchPeca, processoAuto, aplicarRegras, sheetRows, colHeads, newId },
   close() {
     scope.abort();
+    pickGestures.clear();
     for (const timer of timers) clearTimeout(timer);
     $("#choice-root")?.remove();
     $(".toast")?.remove();

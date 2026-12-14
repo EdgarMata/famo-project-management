@@ -17,6 +17,22 @@ export type ArticleRouting = {
   codigos?: PieceInput[]; processoArtigo?: string[]; gamaId?: string; gamaManual?: boolean;
 };
 
+export function eligibleOperationPoles(config: RoutingSettings | undefined, sector: string) {
+  const operation = config?.operations.find(entry => entry.id === sector && entry.active);
+  return operation?.poles.filter(id => config?.poles.some(pole => pole.id === id && pole.active)) ?? [];
+}
+
+export function operationPoleBadge(pole: string | null | undefined, poleName: string | null, eligible: string[]) {
+  if (pole) {
+    const label = pole === 'polo-1' ? 'Polo 1' : pole === 'polo-2' ? 'Polo 2' : poleName || pole;
+    return { label, description: label };
+  }
+  if (eligible.length === 2 && eligible.includes('polo-1') && eligible.includes('polo-2')) {
+    return { label: 'Polo 1/2', description: 'Elegível para Polo 1 e Polo 2. Atribuição pendente.' };
+  }
+  return { label: 'Indefinido', description: 'Polo indefinido. Atribuição pendente.' };
+}
+
 export function materialType(row: PieceInput): MaterialType {
   const name = [row.placa, row.grupo].join(' ').toLowerCase();
   if (/ferragem/.test(name) || (!row.cc && !row.cf && !row.lc && !row.lf)) return 'ferragem';

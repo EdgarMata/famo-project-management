@@ -26,6 +26,7 @@ ROLES: dict[Role, str] = {
     "production": "Responsável de Produção",
     "operator": "Operador",
 }
+RECORD_ALL_MARKS = "marks.record_all"
 # action, area, label, initial role grants, availability
 ACTIONS = (
     ("access.manage", "Administração", "Gerir acessos e convites", ("superadmin",), "fixed"),
@@ -38,6 +39,7 @@ ACTIONS = (
     ("work.organize", "Produção", "Organizar prioridades do trabalho libertado", ("production",), "pending"),
     ("cut.export", "Produção", "Exportar listas de corte", ("superadmin", "production"), "available"),
     ("marks.record", "Picagens", "Registar picagens", ("superadmin", "operator"), "available"),
+    (RECORD_ALL_MARKS, "Picagens", "Concluir uma operação em lote", ("superadmin", "production"), "available"),
     ("marks.flag", "Picagens", "Sinalizar um erro numa picagem gravada", ("operator",), "available"),
     ("marks.correct", "Picagens", "Corrigir ou anular picagens com motivo", ("production",), "available"),
     ("block.report", "Bloqueios", "Registar uma ocorrência ou bloqueio", ("operator",), "pending"),
@@ -46,6 +48,12 @@ ACTIONS = (
 )
 LOCKED = {key for key, _, _, _, state in ACTIONS if state == "fixed"}
 ACTIVE = {key for key, _, _, _, state in ACTIONS if state != "pending"}
+
+
+def editable_permission(action: str, role: Role) -> bool:
+    return role != "superadmin" and action not in LOCKED and (
+        action != RECORD_ALL_MARKS or role == "production"
+    )
 
 
 class RoleAssignment(Base):
@@ -154,11 +162,12 @@ class Access:
     def global_action(self, action: str) -> bool:
         return action in self.grants["superadmin"]
 
-    def scoped(self, action: str, project: str, sector: str = "", *, pole: str | None = None) -> bool:
+    def scoped(self, action: str, project: str, sector: str = "", *, pole: str | None = None,
+               role: Role | None = None) -> bool:
         if self.global_action(action):
             return True
         return any(
-            action in self.grants[scope.role] and (
+            (role is None or scope.role == role) and action in self.grants[scope.role] and (
                 (scope.role == "technical" and scope.project == project) or
                 (pole and scope.pole == pole and (
                     (scope.role == "production" and not scope.sector) or (sector and scope.sector == sector)

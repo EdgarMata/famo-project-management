@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.modules.identity.models import UserAccount
 from app.modules.identity.permissions import (
-    ACTIONS, LOCKED, ROLES, Assignment, PermissionChange, ProjectPole, Role,
-    RoleAssignment, RolePermission, forbidden, lock_access_changes, valid_pole,
+    ACTIONS, ROLES, Assignment, PermissionChange, ProjectPole, Role,
+    RoleAssignment, RolePermission, editable_permission, forbidden, lock_access_changes, valid_pole,
 )
 from app.modules.lacoste.contract import check_id
 from app.modules.lacoste.models import OperationalRecord
@@ -56,8 +56,9 @@ def matrix(db: Session) -> dict:
         "actions": [
             {
                 "key": key, "area": area, "label": label, "state": state,
+                "editable_roles": [role for role in ROLES if editable_permission(key, role)],
                 "allowed": {
-                    role: role == "superadmin" or (key not in LOCKED and values.get((role, key), False))
+                    role: role == "superadmin" or (editable_permission(key, role) and values.get((role, key), False))
                     for role in ROLES
                 },
             } for key, area, label, _, state in ACTIONS
@@ -77,7 +78,7 @@ def update_matrix(db: Session, actor: UserAccount, payload: MatrixUpdate) -> dic
     seen = set()
     for change in payload.changes:
         key = (change.role, change.action)
-        if change.role == "superadmin" or change.action in LOCKED:
+        if not editable_permission(change.action, change.role):
             raise forbidden()
         if change.action not in actions or key in seen:
             raise AppError(status_code=422, code="invalid_permission", message="Permissão desconhecida ou repetida.")
