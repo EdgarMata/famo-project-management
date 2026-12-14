@@ -189,7 +189,7 @@ def test_readiness_endpoint_with_real_postgresql_available(pg_settings: Settings
 def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     pg_engine: Engine,
 ) -> None:
-    """Alembic must upgrade to 20261214_0011, downgrade cleanly, re-upgrade, and respect role separation."""
+    """Alembic must upgrade to 20261214_0012, downgrade cleanly, re-upgrade, and respect role separation."""
     migrator_env = _build_migrator_env()
 
     def run_alembic(*args: str) -> str:
@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261214_0011" in current_head
+    assert "20261214_0012" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -222,7 +222,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     assert tables == {
         "user_account", "auth_session", "user_invitation", "pilot_role_assignment",
         "pilot_project_pole", "pilot_role_permission", "pilot_permission_change", "pilot_mark_event",
-        "operation_routing", "operation_pole",
+        "operation_routing", "operation_pole", "pilot_operational_admin",
     }
 
     # Validate downgrade to baseline drops auth tables cleanly on disposable DB.
@@ -287,12 +287,13 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     before_upgrade = preserved_rows()
     assert [count for count, _ in before_upgrade] == [2, 1, 1, 2]
-    for revision in ("20261213_0008", "20261213_0009", "20261213_0010", "20261214_0011"):
+    for revision in ("20261213_0008", "20261213_0009", "20261213_0010", "20261214_0011", "20261214_0012"):
         run_alembic("upgrade", revision)
         assert revision in run_alembic("current")
         assert preserved_rows() == before_upgrade
 
     with pg_engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM pilot_operational_admin")).scalar_one() == 0
         assert {role: allowed for role, allowed in conn.execute(text(
             "SELECT role, allowed FROM pilot_role_permission WHERE action = 'marks.record_all'"
         ))} == {"superadmin": True, "production": True, "technical": False, "operator": False}

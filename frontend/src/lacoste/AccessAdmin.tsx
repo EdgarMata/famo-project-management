@@ -6,7 +6,7 @@ import {
 } from '../catalogue/api';
 
 const roles: Record<Role, string> = {
-  superadmin: 'Superadmin', technical: 'Gabinete Técnico',
+  superadmin: 'Superadmin', admin: 'Admin', technical: 'Gabinete Técnico',
   production: 'Responsável de Produção', operator: 'Operador',
 };
 const emptyScope = (role: Role): Assignment => ({ role, project: '', pole: '', sector: '' });
@@ -52,7 +52,11 @@ export function PermissionsPanel() {
     {notice && <p role="status">{notice}</p>}
     <div className="tw" tabIndex={0} role="region" aria-label="Matriz de permissões">
       <table className="permissions-matrix">
-        <thead><tr><th scope="col">Ação</th>{columns.map(role => <th key={role} scope="col">{draft.roles[role]}{role === 'superadmin' && <small>Acesso global protegido</small>}</th>)}</tr></thead>
+        <thead><tr><th scope="col">Ação</th>{columns.map(role => <th key={role} scope="col">
+          {draft.roles[role]}
+          {role === 'superadmin' && <small>Acesso global protegido</small>}
+          {role === 'admin' && <small>Acesso operacional global</small>}
+        </th>)}</tr></thead>
         {[...new Set(draft.actions.map(action => action.area))].map(area => <tbody key={area}>
           <tr><th scope="rowgroup" colSpan={columns.length + 1}>{area}</th></tr>
           {draft.actions.filter(action => action.area === area).map(action => <tr key={action.key}>
@@ -154,6 +158,7 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
         <label>Perfil<select className="in" aria-label="Perfil" value={scope.role} onChange={event => change(index, emptyScope(event.currentTarget.value as Role))}>
           {Object.entries(roles).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
         </select></label>
+        {scope.role === 'admin' && <span>Todos os projetos, polos e setores</span>}
         {scope.role === 'technical' && <label>Projeto<select className="in" aria-label="Projeto" required value={scope.project}
           onChange={event => change(index, { project: event.currentTarget.value })}>
           <option value="">Escolher projeto</option>
@@ -194,6 +199,7 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
             {roles[scope.role]}{scope.project && ` · ${options?.projects.find(item => item.id === scope.project)?.name ?? scope.project}`}
             {scope.pole && ` · ${scope.pole}`}{scope.sector && ` · ${options?.sectors[scope.sector] ?? scope.sector}`}
             {scope.role === 'operator' && !scope.pole && ' · Sem âmbito'}
+            {scope.role === 'admin' && ' · Âmbito operacional global'}
           </li>)}</ul> : 'Sem perfis atribuídos'}</td>
           <td>{user.active ? 'Ativo' : 'Inativo'}</td>
           <td><button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}

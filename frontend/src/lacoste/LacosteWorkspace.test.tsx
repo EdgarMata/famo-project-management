@@ -138,3 +138,38 @@ it('recusa os endereços administrativos antes de carregar dados protegidos', as
   expect(screen.queryByRole('heading', { name: 'Auditoria' })).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('abre Definições ao Admin operacional e mantém Administração e Dados reservados', async () => {
+  window.history.replaceState(null, '', '/#definicoes/tipos-de-projeto');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  const identity = {
+    can_write_articles: true, is_superadmin: false,
+    profile_actions: ['routing.manage', 'operation_pole.assign', 'technical.edit', 'work.read'],
+    user: { id: 'operacional', username: 'operacional', display_name: 'Admin operacional' },
+  };
+  const fetcher = vi.fn(async (input: string) => {
+    if (input.endsWith('/lacoste/snapshot')) return Response.json({ collections: {} });
+    if (input.endsWith('/lacoste/project-types')) return Response.json({ revision: 1, types: [] });
+    if (input.endsWith('/routing/settings')) return Response.json({
+      revision: 1, poles: [], operations: [], templates: [],
+      rules: { piece: { mdf: [] }, assembly_single: [] },
+    });
+    return Response.json(identity);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const user = userEvent.setup();
+  render(<ThemeProvider><LacosteWorkspace identity={identity} onLogout={vi.fn()} /></ThemeProvider>);
+  const sidebar = within(screen.getByRole('complementary'));
+  expect(sidebar.getByRole('link', { name: 'Definições', current: 'page' })).toBeVisible();
+  expect(sidebar.queryByRole('link', { name: 'Administração' })).not.toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Novo tipo' })).toBeVisible();
+  const data = sidebar.getByRole('button', { name: 'Dados' });
+  expect(data).toHaveAttribute('aria-disabled', 'true');
+  await user.click(data);
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  window.location.hash = '#administracao';
+  expect(await screen.findByRole('heading', { name: 'Acesso reservado' })).toBeVisible();
+  expect(fetcher.mock.calls.some(([url]) => url.includes('/admin/') || url.includes('/backup/'))).toBe(false);
+  window.location.hash = '#lojas';
+  expect(await screen.findAllByRole('button', { name: /Novo projeto/ })).not.toHaveLength(0);
+});

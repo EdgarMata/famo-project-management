@@ -17,11 +17,11 @@ from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.catalog.models import Blob, Document
 from app.modules.catalog.storage import MAX_DRAWING_BYTES, collect_unused_files, drawing_media_type, write_asset
-from app.modules.identity.dependencies import get_access, get_app_settings, get_current_user, require_csrf, require_superadmin
+from app.modules.identity.dependencies import (
+    get_access, get_app_settings, get_current_user, require_csrf, require_routing_manager, require_superadmin,
+)
 from app.modules.identity.permissions import Access, forbidden
-from app.modules.identity.models import UserAccount
 from app.modules.lacoste import service
-from app.modules.identity.access_admin import confirm_admin
 from app.modules.lacoste.project_types import ProjectTypeUpdate, save_types, type_snapshot
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.catalogue import create_blob
@@ -89,17 +89,16 @@ def backup_snapshot(response: Response, db: Session = Depends(get_db_session)) -
     return service.snapshot(db) | {"project_type_settings": type_snapshot(db)}
 
 
-@router.get("/project-types", dependencies=[Depends(require_superadmin)])
+@router.get("/project-types", dependencies=[Depends(require_routing_manager)])
 def get_project_types(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     return type_snapshot(db)
 
 
-@router.put("/project-types", dependencies=[Depends(require_csrf)])
+@router.put("/project-types", dependencies=[Depends(require_csrf), Depends(require_routing_manager)])
 def update_project_types(payload: ProjectTypeUpdate, response: Response,
-                         actor: UserAccount = Depends(require_superadmin), db: Session = Depends(get_db_session)) -> dict:
+                         db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
-    confirm_admin(db, actor)
     service.lock_workspace(db)
     return save_types(db, payload)
 
@@ -131,13 +130,15 @@ def save_record(collection: Collection, key: str, data: dict, require_project_ty
                 db: Session = Depends(get_db_session), settings: Settings = Depends(get_app_settings),
                 access: Access = Depends(get_access)) -> Response:
     action = "marks.record" if collection == "picagens" else "technical.edit"
-    if not access.global_action(action):
+    if not access.global_action(action) or (collection == "picagens" and not access.user.is_superadmin):
         raise forbidden()
     service.lock_workspace(db)
     record = RecordInput(collection=collection, id=key, data=data)
     project = data.get("lojaId")
     shop = db.get(OperationalRecord, ("lojas", project)) if isinstance(project, str) else None
-    if collection == "envios" and shop and (project in access.poles or shop.data.get("estado") == "Em produção"):
+    if collection == "envios" and (not access.user.is_superadmin or (
+        shop and (project in access.poles or shop.data.get("estado") == "Em produção")
+    )):
         register_mapped_shipment(db, access, record)
     else:
         protect_scoped_records(db, access, [record])
@@ -154,7 +155,7 @@ def remove_record(collection: Collection, key: str,
     if collection == "lojas" and (key in access.poles or key in access.routing.assignments):
         raise forbidden()
     protect_scoped_records(db, access, [RecordInput(collection=collection, id=key, data={})])
-    if collection == "picagens" and not access.global_action("marks.record"):
+    if collection in {"picagens", "envios"} and not access.user.is_superadmin:
         raise forbidden()
     service.delete_record(db, collection, check_id(key), Path(settings.document_storage_path))
     return Response(status_code=204)

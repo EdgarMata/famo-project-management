@@ -17,7 +17,7 @@ export type AdminUser = Identity['user'] & {
   assignments: Assignment[];
 };
 
-export type Role = 'superadmin' | 'technical' | 'production' | 'operator';
+export type Role = 'superadmin' | 'admin' | 'technical' | 'production' | 'operator';
 export interface Assignment { role: Role; project: string; pole: string; sector: string }
 export interface Matrix {
   roles: Record<Role, string>;

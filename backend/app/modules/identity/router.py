@@ -76,7 +76,7 @@ def _build_me_response(db: Session, auth_session: AuthSession) -> AuthMeResponse
     return AuthMeResponse(
         can_write_articles=access.global_action("technical.edit"),
         access_pending=access.awaiting_scope(),
-        profile_actions=sorted(access.grants["superadmin"]),
+        profile_actions=sorted(access.global_actions),
         is_superadmin=user.is_superadmin,
         user=AuthenticatedUserResponse(
             id=user.id,

@@ -11,7 +11,7 @@ from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.identity.csrf import validate_csrf_request
 from app.modules.identity.models import AuthSession, UserAccount
-from app.modules.identity.permissions import Access, forbidden
+from app.modules.identity.permissions import MANAGE_ROUTING, Access, forbidden
 from app.modules.identity.service import resolve_active_session
 
 logger = logging.getLogger("app.auth")
@@ -108,3 +108,8 @@ def get_access(
         if not user.active:
             raise forbidden()
     return Access(db, user)
+
+
+def require_routing_manager(access: Access = Depends(get_access)) -> None:
+    if not access.global_action(MANAGE_ROUTING):
+        raise forbidden()
