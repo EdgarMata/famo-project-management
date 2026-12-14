@@ -115,10 +115,10 @@ it('abre Administração e Definições por endereço e percorre as secções pe
   await user.click(settings.getByRole('link', { name: 'Tipos de projeto' }));
   expect(await screen.findByRole('heading', { name: 'Tipos de projeto' })).toBeVisible();
   expect(window.location.hash).toBe('#definicoes/tipos-de-projeto');
-  const overview = within(screen.getByRole('complementary')).getByRole('link', { name: 'Acompanhamento', exact: true });
+  const overview = within(screen.getByRole('complementary')).getByRole('link', { name: 'Acompanhamento' });
   expect(overview).toHaveAttribute('href', '#inicio');
   await user.click(overview);
-  expect(await screen.findByRole('heading', { name: 'Acompanhamento', exact: true })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Acompanhamento' })).toBeVisible();
 });
 
 it('recusa os endereços administrativos antes de carregar dados protegidos', async () => {
