@@ -11,7 +11,7 @@ from app.core.errors import AppError
 from app.modules.identity.permissions import Access, forbidden, shop_items
 from app.modules.lacoste.contract import RecordInput
 from app.modules.lacoste.models import OperationalRecord
-from app.modules.lacoste.pilot import article_for, components, mark_key, saved_mark, write_mark_event
+from app.modules.lacoste.pilot import PREPARATION_STATES, article_for, components, mark_key, saved_mark, write_mark_event
 
 
 def number(value: object) -> Decimal:
@@ -30,8 +30,14 @@ def register_mapped_shipment(db: Session, access: Access, record: RecordInput) -
     """The caller holds the workspace lock before checking inventory and writing history."""
     data = record.data
     project, item_id = data.get("lojaId"), data.get("itemUid")
+    if not isinstance(project, str):
+        raise invalid_shipment()
     shop = db.get(OperationalRecord, ("lojas", project))
-    if not access.global_action("technical.edit") or shop is None or shop.data.get("estado") != "Em produção":
+    if not access.global_action("technical.edit") or shop is None:
+        raise forbidden()
+    state = shop.data.get("estado") or ""
+    preparation = project not in access.poles and state in PREPARATION_STATES
+    if state != "Em produção" and not preparation:
         raise forbidden()
     item = next((row for row in shop_items(shop) if row["uid"] == item_id), None)
     article = article_for(db, item) if item else None
@@ -118,5 +124,7 @@ def register_mapped_shipment(db: Session, access: Access, record: RecordInput) -
                 write_mark_event(db, access.user.id, mark_key(project, item_id, sector),
                                  "shipment" if finished else "shipment_undo", f"Envio para Polo 1 · {record.id}",
                                  before, after)
+                if preparation and finished and sector == "corte":
+                    shop.data = {**shop.data, "estado": "Em produção"}
     db.add(OperationalRecord(collection="envios", id=record.id, data=new))
     db.commit()

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.modules.identity.models import UserAccount
 from app.modules.identity.permissions import (
-    ACTIONS, ROLES, Assignment, PermissionChange, ProjectPole, Role,
+    ACTIONS, ADMIN_ACTIONS, GLOBAL_ROLES, ROLES, Assignment, OperationalAdmin, PermissionChange, ProjectPole, Role,
     RoleAssignment, RolePermission, editable_permission, forbidden, lock_access_changes, valid_pole,
 )
 from app.modules.lacoste.contract import check_id
@@ -58,7 +58,8 @@ def matrix(db: Session) -> dict:
                 "key": key, "area": area, "label": label, "state": state,
                 "editable_roles": [role for role in ROLES if editable_permission(key, role)],
                 "allowed": {
-                    role: role == "superadmin" or (editable_permission(key, role) and values.get((role, key), False))
+                    role: role == "superadmin" or (role == "admin" and key in ADMIN_ACTIONS)
+                    or (editable_permission(key, role) and values.get((role, key), False))
                     for role in ROLES
                 },
             } for key, area, label, _, state in ACTIONS
@@ -138,7 +139,7 @@ def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: 
         project, pole, sector = scope.project, scope.pole, scope.sector
         key = (scope.role, project, pole, sector)
         valid = (
-            (scope.role == "superadmin" and not (project or pole or sector)) or
+            (scope.role in GLOBAL_ROLES and not (project or pole or sector)) or
             (scope.role == "technical" and project and not (pole or sector)
              and db.get(OperationalRecord, ("lojas", check_id(project))) is not None) or
             (scope.role == "production" and not project and valid_pole(pole) and (not sector or sector in sectors)) or
@@ -149,17 +150,23 @@ def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: 
         if not valid or key in keys:
             raise AppError(status_code=422, code="invalid_scope", message="Atribuição repetida ou âmbito inválido para o perfil.")
         keys.add(key)
-    new_admin = ("superadmin", "", "", "") in keys
-    if target.active and target.is_superadmin and not (new_admin and payload.active):
+    new_superadmin = ("superadmin", "", "", "") in keys
+    if target.active and target.is_superadmin and not (new_superadmin and payload.active):
         others = db.scalar(select(func.count()).select_from(UserAccount).where(
             UserAccount.id != user_id, UserAccount.active.is_(True), UserAccount.is_superadmin.is_(True),
         ))
         if not others:
             raise AppError(status_code=409, code="last_superadmin", message="Tem de permanecer pelo menos um superadmin ativo.")
     target.active = payload.active
-    target.is_superadmin = new_admin
+    target.is_superadmin = new_superadmin
+    operational_admin = db.get(OperationalAdmin, user_id)
+    if ("admin", "", "", "") in keys:
+        if operational_admin is None:
+            db.add(OperationalAdmin(user_id=user_id))
+    elif operational_admin is not None:
+        db.delete(operational_admin)
     db.execute(delete(RoleAssignment).where(RoleAssignment.user_id == user_id))
     db.add_all(RoleAssignment(user_id=user_id, role=role, project=project, pole=pole, sector=sector)
-               for role, project, pole, sector in keys if role != "superadmin")
+               for role, project, pole, sector in keys if role not in GLOBAL_ROLES)
     db.commit()
     return target

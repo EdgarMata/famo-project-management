@@ -72,19 +72,18 @@ function SidebarIcon({ expanded }: { expanded: boolean }) {
   </svg>;
 }
 
-function SidebarActions({ canWrite, loggingOut, admin, activePage, onSelect, openData, endSession }: {
-  canWrite: boolean; loggingOut: boolean; admin: boolean; activePage?: string; onSelect?: () => void;
+function SidebarActions({ canBackup, loggingOut, canManageAccess, canManageSettings, activePage, onSelect, openData, endSession }: {
+  canBackup: boolean; loggingOut: boolean; canManageAccess: boolean; canManageSettings: boolean;
+  activePage?: string; onSelect?: () => void;
   openData: () => void; endSession: () => void;
 }) {
   return <div className="sidebar-actions" role="group" aria-label="Ações da aplicação">
-    {admin && <>
-      <PageLink route="administracao" label="Administração" active={activePage === 'admin'} onSelect={onSelect}
-        icon="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z M9 12l2 2 4-4" />
-      <PageLink route="definicoes" label="Definições" active={activePage === 'settings'} onSelect={onSelect}
-        icon="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" />
-    </>}
-    <button className="sidebar-action" type="button" aria-label="Dados" aria-disabled={!canWrite}
-      onClick={canWrite ? openData : undefined}>
+    {canManageAccess && <PageLink route="administracao" label="Administração" active={activePage === 'admin'} onSelect={onSelect}
+      icon="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z M9 12l2 2 4-4" />}
+    {canManageSettings && <PageLink route="definicoes" label="Definições" active={activePage === 'settings'} onSelect={onSelect}
+      icon="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" />}
+    <button className="sidebar-action" type="button" aria-label="Dados" aria-disabled={!canBackup}
+      onClick={canBackup ? openData : undefined}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
         <ellipse cx="12" cy="5" rx="8" ry="3" />
         <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
@@ -104,8 +103,10 @@ function SidebarActions({ canWrite, loggingOut, admin, activePage, onSelect, ope
 
 export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { identity: Identity; onLogout: () => void }) {
   const [identity, setIdentity] = useState(initialIdentity);
-  const legacyView = initialIdentity.profile_actions === undefined || identity.is_superadmin;
-  const canBackup = identity.profile_actions?.includes('data.backup') ?? identity.can_write_articles;
+  const legacyView = initialIdentity.profile_actions === undefined || identity.can_write_articles || identity.is_superadmin;
+  const canBackup = identity.is_superadmin;
+  const canManageSettings = identity.is_superadmin || Boolean(identity.profile_actions?.includes('routing.manage'));
+  const canAssignPole = identity.is_superadmin || Boolean(identity.profile_actions?.includes('operation_pole.assign'));
   const [view, setView] = useState<{ revision: number; content: ReactNode }>({
     revision: 0, content: <div className="empty"><h3>A carregar dados…</h3></div>,
   });
@@ -195,6 +196,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     if (!legacyView) return () => { platform.close(); platformRef.current = null; };
     const workflow = mountWorkflows({
       platform, canWrite: identity.can_write_articles, actions: identity.profile_actions, myId: identity.user.id,
+      auditedShipments: identity.can_write_articles && !identity.is_superadmin,
       showContent(markup) {
         const content = renderMarkup(markup);
         flushSync(() => setView(previous => ({ revision: previous.revision + 1, content })));
@@ -274,7 +276,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     </>;
   } else if (page.kind === 'future') {
     content = <FutureWorkspacePage area={page.area} />;
-  } else if (page.kind === 'import-preview' ? identity.can_write_articles : identity.is_superadmin) {
+  } else if (page.kind === 'import-preview' ? identity.can_write_articles
+    : page.kind === 'settings' ? canManageSettings : identity.is_superadmin) {
     content = page.kind === 'admin' ? <AdminPage section={page.section} />
       : page.kind === 'settings' ? <SettingsPage section={page.section} refresh={refreshSettings} />
       : <ImportWizardPreview />;
@@ -303,7 +306,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <ModuleLinks activeModule={activeModule} />
         </nav>
         <FutureLinks hash={hash} />
-        <SidebarActions canWrite={canBackup} loggingOut={loggingOut} admin={identity.is_superadmin} activePage={page?.kind}
+        <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
+          canManageSettings={canManageSettings} activePage={page?.kind}
           openData={openData} endSession={() => void endSession()} />
       </aside>
       <header className="top"><div className="top-in">
@@ -348,15 +352,16 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <ModuleLinks activeModule={activeModule} onSelect={closeMobileMenu} />
         </nav>
         <FutureLinks hash={hash} onSelect={closeMobileMenu} />
-        <SidebarActions canWrite={canBackup} loggingOut={loggingOut} admin={identity.is_superadmin}
+        <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
+          canManageSettings={canManageSettings}
           activePage={page?.kind} onSelect={closeMobileMenu}
           openData={() => { closeMobileMenu(); openData(); }}
           endSession={() => { closeMobileMenu(); void endSession(); }} />
       </div>
     </dialog>
-    {markSelection && <MarksDialog selection={markSelection} manage={identity.is_superadmin}
+    {markSelection && <MarksDialog selection={markSelection} manage={canAssignPole}
       onSaved={refreshMarks} close={() => setMarkSelection(null)} />}
-    {backupPlatform && <BackupDialog platform={backupPlatform} close={() => setBackupPlatform(null)} />}
+    {canBackup && backupPlatform && <BackupDialog platform={backupPlatform} close={() => setBackupPlatform(null)} />}
     <div id="modal-root" />
     <div id="viewer-root" />
     <div id="drawing-overlay">

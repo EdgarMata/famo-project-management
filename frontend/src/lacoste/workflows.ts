@@ -24,6 +24,7 @@ export interface WorkspaceViewer {
 interface WorkflowOptions {
   platform: Platform;
   canWrite: boolean;
+  auditedShipments: boolean;
   actions?: string[];
   myId: string;
   showContent: (html: string) => void;
@@ -31,7 +32,7 @@ interface WorkflowOptions {
   showMarks: (selection: MarkSelection, gesture: PickGesture) => void;
 }
 
-export function mountWorkflows({ platform, canWrite, actions, myId, showContent, showViewer, showMarks }: WorkflowOptions) {
+export function mountWorkflows({ platform, canWrite, auditedShipments, actions, myId, showContent, showViewer, showMarks }: WorkflowOptions) {
   const scope = new AbortController();
   const timers = new Set<number>();
   const pickGestures = createPickGestures();
@@ -835,7 +836,7 @@ const locate = (project, item, sector) => platform.operationPole(project, item, 
 const operationPoleText = (project, item, sector) =>
   poleName(locate(project, item, sector)) || "Atribuição de polo pendente";
 function usesOperationMarks(project) {
-  return platform.projectPole(project) || S.lojas[project]?.estado === "Em produção";
+  return auditedShipments || platform.projectPole(project) || S.lojas[project]?.estado === "Em produção";
 }
 const poleMatches = (filter, pole) => !filter || (filter === "pending" ? !pole : filter === pole);
 const poleFilter = (action, selected) => `<select class="in" data-act="${action}" aria-label="Filtrar polo">

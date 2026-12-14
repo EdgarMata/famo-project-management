@@ -13,20 +13,20 @@ vi.mock('../catalogue/api', () => ({
 it('edita a matriz pelo teclado, cancela o rascunho e apresenta o histórico guardado', async () => {
   const matrix: Matrix = {
     roles: {
-      superadmin: 'Superadmin', technical: 'Gabinete Técnico',
+      superadmin: 'Superadmin', admin: 'Admin', technical: 'Gabinete Técnico',
       production: 'Responsável de Produção', operator: 'Operador',
     },
     history: [],
     actions: [
       { key: 'access.manage', label: 'Gerir acessos', area: 'Administração', state: 'fixed',
         editable_roles: [],
-        allowed: { superadmin: true, technical: false, production: false, operator: false } },
+        allowed: { superadmin: true, admin: false, technical: false, production: false, operator: false } },
       { key: 'marks.record', label: 'Registar picagens', area: 'Picagens', state: 'available',
         editable_roles: ['technical', 'production', 'operator'],
-        allowed: { superadmin: true, technical: false, production: false, operator: true } },
+        allowed: { superadmin: true, admin: true, technical: false, production: false, operator: true } },
       { key: 'marks.record_all', label: 'Concluir uma operação em lote', area: 'Picagens', state: 'available',
         editable_roles: ['production'],
-        allowed: { superadmin: true, technical: false, production: true, operator: false } },
+        allowed: { superadmin: true, admin: true, technical: false, production: true, operator: false } },
     ],
   };
   vi.mocked(loadMatrix).mockResolvedValue(matrix);
@@ -43,6 +43,12 @@ it('edita a matriz pelo teclado, cancela o rascunho e apresenta o histórico gua
 
   const table = within(await screen.findByRole('table'));
   expect(table.getByRole('checkbox', { name: 'Gerir acessos · Superadmin' })).toBeDisabled();
+  const adminAccess = table.getByRole('checkbox', { name: 'Gerir acessos · Admin' });
+  expect(adminAccess).not.toBeChecked();
+  expect(adminAccess).toBeDisabled();
+  const adminBatch = table.getByRole('checkbox', { name: 'Concluir uma operação em lote · Admin' });
+  expect(adminBatch).toBeChecked();
+  expect(adminBatch).toBeDisabled();
   const superadminMark = table.getByRole('checkbox', { name: 'Registar picagens · Superadmin' });
   expect(superadminMark).toBeChecked();
   expect(superadminMark).toBeDisabled();

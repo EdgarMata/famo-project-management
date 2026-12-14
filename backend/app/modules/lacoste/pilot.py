@@ -20,7 +20,7 @@ from app.db.session import get_db_session
 from app.modules.catalog.models import Article
 from app.modules.catalog.service import article_query
 from app.modules.identity.dependencies import get_access, require_csrf
-from app.modules.identity.permissions import RECORD_ALL_MARKS, Access, forbidden, shop_items
+from app.modules.identity.permissions import ASSIGN_OPERATION_POLE, RECORD_ALL_MARKS, Access, forbidden, shop_items
 from app.modules.lacoste.contract import check_id, internal_id
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.project_types import type_snapshot
@@ -233,7 +233,7 @@ class PoleAssignment(BaseModel):
 @router.put("/projects/{project}/items/{item_id}/operations/{sector}/pole", dependencies=[Depends(require_csrf)])
 def assign_pole(project: str, item_id: str, sector: str, payload: PoleAssignment,
                 db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> Response:
-    if not access.global_action("access.manage"):
+    if not access.global_action(ASSIGN_OPERATION_POLE):
         raise forbidden()
     lock_workspace(db)
     shop = db.get(OperationalRecord, ("lojas", check_id(project)))

@@ -19,18 +19,23 @@ from app.modules.lacoste.contract import internal_id
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.routing_config import Routing
 
-Role = Literal["superadmin", "technical", "production", "operator"]
+Role = Literal["superadmin", "admin", "technical", "production", "operator"]
 ROLES: dict[Role, str] = {
     "superadmin": "Superadmin",
+    "admin": "Admin",
     "technical": "Gabinete Técnico",
     "production": "Responsável de Produção",
     "operator": "Operador",
 }
 RECORD_ALL_MARKS = "marks.record_all"
+MANAGE_ROUTING = "routing.manage"
+ASSIGN_OPERATION_POLE = "operation_pole.assign"
+GLOBAL_ROLES = {"superadmin", "admin"}
 # action, area, label, initial role grants, availability
 ACTIONS = (
     ("access.manage", "Administração", "Gerir acessos e convites", ("superadmin",), "fixed"),
     ("data.backup", "Administração", "Importar e exportar a cópia completa", ("superadmin",), "fixed"),
+    (MANAGE_ROUTING, "Definições", "Gerir gamas operatórias e tipos de projeto", ("superadmin", "admin"), "fixed"),
     ("work.read", "Projetos e desenhos", "Consultar trabalho no âmbito atribuído", tuple(ROLES), "available"),
     ("drawings.read", "Projetos e desenhos", "Consultar desenhos e anexos", tuple(ROLES), "available"),
     ("technical.edit", "Gabinete Técnico", "Editar dados técnicos", ("superadmin", "technical"), "available"),
@@ -38,6 +43,7 @@ ACTIONS = (
     ("work.release", "Gabinete Técnico", "Libertar trabalho para fabrico", ("technical",), "pending"),
     ("work.organize", "Produção", "Organizar prioridades do trabalho libertado", ("production",), "pending"),
     ("cut.export", "Produção", "Exportar listas de corte", ("superadmin", "production"), "available"),
+    (ASSIGN_OPERATION_POLE, "Produção", "Atribuir o polo de uma operação", ("superadmin", "admin"), "fixed"),
     ("marks.record", "Picagens", "Registar picagens", ("superadmin", "operator"), "available"),
     (RECORD_ALL_MARKS, "Picagens", "Concluir uma operação em lote", ("superadmin", "production"), "available"),
     ("marks.flag", "Picagens", "Sinalizar um erro numa picagem gravada", ("operator",), "available"),
@@ -48,10 +54,14 @@ ACTIONS = (
 )
 LOCKED = {key for key, _, _, _, state in ACTIONS if state == "fixed"}
 ACTIVE = {key for key, _, _, _, state in ACTIONS if state != "pending"}
+ADMIN_ACTIONS = {
+    "work.read", "drawings.read", "technical.edit", MANAGE_ROUTING, ASSIGN_OPERATION_POLE, "cut.export",
+    "marks.record", RECORD_ALL_MARKS, "marks.flag", "marks.correct",
+}
 
 
 def editable_permission(action: str, role: Role) -> bool:
-    return role != "superadmin" and action not in LOCKED and (
+    return role not in GLOBAL_ROLES and action not in LOCKED and (
         action != RECORD_ALL_MARKS or role == "production"
     )
 
@@ -72,6 +82,12 @@ class RoleAssignment(Base):
     project: Mapped[str] = mapped_column(String(500), primary_key=True, default="")
     pole: Mapped[str] = mapped_column(String(64), primary_key=True, default="")
     sector: Mapped[str] = mapped_column(String(32), primary_key=True, default="")
+
+
+class OperationalAdmin(Base):
+    __tablename__ = "pilot_operational_admin"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("user_account.id", ondelete="CASCADE"), primary_key=True)
 
 
 class ProjectPole(Base):
@@ -119,7 +135,12 @@ def assignment_list(db: Session, user: UserAccount) -> list[Assignment]:
             RoleAssignment.role, RoleAssignment.project, RoleAssignment.pole, RoleAssignment.sector,
         )
     )]
-    return [Assignment(role="superadmin"), *scopes] if user.is_superadmin else scopes
+    global_scopes = []
+    if user.is_superadmin:
+        global_scopes.append(Assignment(role="superadmin"))
+    if db.get(OperationalAdmin, user.id) is not None:
+        global_scopes.append(Assignment(role="admin"))
+    return [*global_scopes, *scopes]
 
 
 def valid_pole(pole: str) -> bool:
@@ -138,13 +159,16 @@ class Access:
         self.scopes = assignment_list(db, user)
         self.grants: dict[str, set[str]] = defaultdict(set)
         for permission in db.scalars(select(RolePermission).where(
-            RolePermission.role.in_({scope.role for scope in self.scopes if scope.role != "superadmin"}),
+            RolePermission.role.in_({scope.role for scope in self.scopes if scope.role not in GLOBAL_ROLES}),
             RolePermission.allowed.is_(True),
         )):
-            if permission.action in ACTIVE:
+            if permission.action in ACTIVE and editable_permission(permission.action, permission.role):
                 self.grants[permission.role].add(permission.action)
         if user.is_superadmin:
             self.grants["superadmin"].update(ACTIVE)
+        if any(scope.role == "admin" for scope in self.scopes):
+            self.grants["admin"].update(ADMIN_ACTIONS)
+        self.global_actions = self.grants["superadmin"] | self.grants["admin"]
         self.routing = Routing(db)
         self.poles = {row.project: row.pole for row in db.scalars(select(ProjectPole))}
 
@@ -160,7 +184,7 @@ class Access:
         )
 
     def global_action(self, action: str) -> bool:
-        return action in self.grants["superadmin"]
+        return action in self.global_actions
 
     def scoped(self, action: str, project: str, sector: str = "", *, pole: str | None = None,
                role: Role | None = None) -> bool:
@@ -231,4 +255,4 @@ class Access:
         return False
 
     def awaiting_scope(self) -> bool:
-        return not any(scope.role == "superadmin" or scope.project or scope.pole for scope in self.scopes)
+        return not any(scope.role in GLOBAL_ROLES or scope.project or scope.pole for scope in self.scopes)

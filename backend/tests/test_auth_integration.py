@@ -1591,6 +1591,152 @@ def test_pilot_scopes_permissions_and_mark_regularization(
             assert admin.delete(f"{api}/lacoste/docs/artigos/{article}", headers=_invitation_headers(admin)).status_code == 204
 
 
+def test_operational_admin_global_work_keeps_superadmin_boundaries(
+    auth_engine: Engine, auth_settings: Settings, tmp_path,
+) -> None:
+    settings = auth_settings.model_copy(update={"document_storage_path": str(tmp_path)})
+    root_secret, lead_secret, worker_secret = (uuid4().hex for _ in range(3))
+    root_account = _seed_user(auth_engine, settings, username="root.operacional", password=root_secret, is_superadmin=True)
+    lead_account = _seed_user(auth_engine, settings, username="admin.operacional", password=lead_secret)
+    worker_account = _seed_user(auth_engine, settings, username="operador.operacional", password=worker_secret)
+    app = create_app(settings)
+    root, lead, worker = (TestClient(app) for _ in range(3))
+    api, management = "/api/v1", "/api/v1/admin"
+    legacy, routing = api + "/lacoste", api + "/routing/settings"
+    projects = {"operacional-p1": "polo-1", "operacional-p2": "polo-2"}
+    article = "artigo-operacional"
+    preparation = "operacional-preparacao"
+    shipment = "envio-operacional-preparacao"
+    assert _invitation_login(root, root_account.username, root_secret).status_code == 200
+    assert _invitation_login(lead, lead_account.username, lead_secret).status_code == 200
+    assert _invitation_login(worker, worker_account.username, worker_secret).status_code == 200
+
+    def send(client, method, path, status, data=None):
+        response = client.request(method, path, json=data,
+                                  headers=_invitation_headers(client) if method != "GET" else {})
+        assert response.status_code == status, (method, path, response.status_code)
+        if status == 200:
+            return response.json() if response.headers["content-type"].startswith("application/json") else response.text
+        return None
+
+    def assign(account, scopes, status=200):
+        return send(root, "PUT", f"{management}/users/{account.id}/access", status,
+                    {"active": True, "assignments": scopes})
+
+    def operation(client, project, sector):
+        return next(row for row in send(client, "GET", f"{api}/pilot/projects/{project}/items/item/marks", 200)
+                    if row["sector"] == sector)
+
+    def mark(client, project, sector, action, status=204, **fields):
+        version = operation(root, project, sector)["version"]
+        send(client, "POST", f"{api}/pilot/projects/{project}/items/item/marks/{sector}", status,
+             {"action": action, "version": version, **fields})
+
+    config = send(root, "GET", routing, 200)
+    try:
+        assert send(lead, "GET", api + "/auth/me", 200)["access_pending"]
+        assign(lead_account, [{"role": "admin", "pole": "polo-1"}], 422)
+        authorizations = assign(lead_account, [{"role": "admin"}])
+        assert authorizations["assignments"] == [{"role": "admin", "project": "", "pole": "", "sector": ""}]
+        assign(root_account, [{"role": "admin"}], 409)
+        assign(worker_account, [{"role": "operator", "pole": "polo-2", "sector": "corte"}])
+        session = send(lead, "GET", api + "/auth/me", 200)
+        assert session["can_write_articles"] and not session["is_superadmin"] and not session["access_pending"]
+        assert {"operation_pole.assign", "routing.manage", "marks.record_all"} <= set(session["profile_actions"])
+        assert not {"access.manage", "data.backup"} & set(session["profile_actions"])
+        matrix = {row["key"]: row for row in send(root, "GET", management + "/permissions", 200)["actions"]}
+        assert all(matrix[action]["allowed"]["admin"] and "admin" not in matrix[action]["editable_roles"]
+                   for action in ("marks.record_all", "operation_pole.assign", "routing.manage"))
+        assert not matrix["access.manage"]["allowed"]["admin"] and not matrix["data.backup"]["allowed"]["admin"]
+        send(root, "PUT", management + "/permissions", 403, {"changes": [
+            {"action": "work.read", "role": "admin", "previous": True, "allowed": False},
+        ]})
+
+        for path in ("/users", "/invitations", "/permissions", "/projects"):
+            send(lead, "GET", management + path, 403)
+        send(lead, "POST", management + "/invitations", 403, {"email": "ensaio@example.test"})
+        send(lead, "PUT", management + "/permissions", 403, {"changes": []})
+        send(lead, "PUT", f"{management}/users/{lead_account.id}/access", 403,
+             {"active": True, "assignments": [{"role": "superadmin"}]})
+        for path in ("/backup/snapshot", "/backup/assets/arquivo", "/assets"):
+            send(lead, "GET", legacy + path, 403)
+        send(lead, "POST", legacy + "/import/docs", 403, {"records": []})
+        send(lead, "PUT", legacy + "/backup/assets/arquivo", 403)
+        assert send(root, "GET", legacy + "/backup/snapshot", 200)["collections"] is not None
+
+        send(worker, "GET", routing, 403)
+        send(worker, "GET", legacy + "/project-types", 403)
+        send(lead, "GET", legacy + "/project-types", 200)
+        update = config | {"templates": config["templates"] + [
+            {"id": "gama-admin-operacional", "name": "Ensaio operacional", "active": True, "steps": ["corte"]},
+        ]}
+        assert send(lead, "PUT", routing, 200, update)["templates"][-1]["id"] == "gama-admin-operacional"
+        send(lead, "PUT", legacy + "/docs/artigos/" + article, 204, {
+            "ref": "ADMIN-OPERACIONAL", "nome": "Artigo sintético",
+            "codigos": [
+                {"uid": "a", "peca": "Peça A", "qtd": 1, "processo": ["corte", "montagem"]},
+                {"uid": "b", "peca": "Peça B", "qtd": 1, "processo": ["corte", "montagem"]},
+            ],
+        })
+        for project, pole in projects.items():
+            send(lead, "PUT", legacy + "/docs/lojas/" + project, 204, {
+                "nome": "Projeto sintético", "estado": "Em produção", "itens": [{"uid": "item", "artigoId": article, "qtd": 1}],
+            })
+            path = f"{api}/pilot/projects/{project}/items/item/operations"
+            assert operation(lead, project, "montagem")["pole"] is None
+            send(worker, "PUT", path + "/montagem/pole", 403, {"pole": pole})
+            send(lead, "PUT", path + "/montagem/pole", 204, {"pole": pole})
+            send(lead, "PUT", path + "/corte/pole", 422, {"pole": "polo-1"})
+            assert operation(lead, project, "montagem")["pole"] == pole
+            mark(lead, project, "montagem", "record", components=["a"])
+            mark(lead, project, "montagem", "record_all")
+            assert set(operation(lead, project, "montagem")["completed"]) == {"a", "b"}
+            other_pole = "polo-2" if pole == "polo-1" else "polo-1"
+            send(lead, "PUT", path + "/montagem/pole", 409, {"pole": other_pole})
+            mark(lead, project, "montagem", "correct", 422, components=["a"])
+            mark(lead, project, "montagem", "correct", components=["a"], reason="Corrigir ensaio")
+            mark(lead, project, "montagem", "annul_all", 422, reason=" ")
+            mark(lead, project, "montagem", "annul_all", reason="Anular ensaio")
+            assert operation(lead, project, "montagem")["completed"] == []
+            mark(worker, project, "montagem", "record_all", 403)
+            assert "Peça A" in send(lead, "GET", f"{api}/pilot/projects/{project}/cut-list?pole=polo-2", 200)
+
+        with create_session_factory(auth_engine)() as db:
+            events = list(db.scalars(select(MarkEvent).where(MarkEvent.actor_id == lead_account.id)))
+            assert len(events) == 8 and {row.action for row in events} == {"record", "record_all", "correct", "annul_all"}
+            assert all(row.reason for row in events if row.action in {"correct", "annul_all"})
+        send(lead, "PUT", legacy + "/docs/lojas/" + preparation, 204, {
+            "nome": "Preparação de ensaio", "estado": "Em preparação",
+            "itens": [{"uid": "item", "artigoId": article, "qtd": 1}],
+        })
+        raw_mark = legacy + "/docs/picagens/" + preparation + "~item~corte"
+        send(lead, "PUT", raw_mark, 403, {"lojaId": preparation, "itemUid": "item", "setor": "corte"})
+        send(lead, "PUT", legacy + "/docs/envios/" + shipment, 204, {
+            "lojaId": preparation, "itemUid": "item", "artigoId": article, "qtd": 1,
+        })
+        send(lead, "DELETE", raw_mark, 403)
+        with create_session_factory(auth_engine)() as db:
+            assert db.get(OperationalRecord, ("lojas", preparation)).data["estado"] == "Em produção"
+            proof = db.scalar(select(MarkEvent).where(MarkEvent.mark_id == preparation + "~item~corte"))
+            assert proof.action == "shipment" and proof.actor_id == lead_account.id
+        assert {shop["id"] for shop in send(lead, "GET", legacy + "/snapshot", 200)["collections"]["lojas"]} >= projects.keys()
+        assign(lead_account, [])
+        assert send(lead, "GET", api + "/auth/me", 200)["access_pending"]
+        send(lead, "GET", routing, 403)
+        send(lead, "GET", legacy + "/snapshot", 403)
+    finally:
+        with auth_engine.begin() as conn:
+            conn.execute(delete(OperationPole).where(OperationPole.project.in_(projects)))
+            conn.execute(delete(OperationalRecord).where(OperationalRecord.id.in_((
+                *projects, *(project + "~item~montagem" for project in projects),
+                preparation, preparation + "~item~corte", shipment,
+            ))))
+            conn.execute(RoutingSettings.__table__.update().values(
+                revision=config["revision"], data={key: value for key, value in config.items() if key != "revision"},
+            ))
+        send(root, "DELETE", legacy + "/docs/artigos/" + article, 204)
+
+
 def test_pilot_concurrent_admin_removal_keeps_one_active_superadmin(
     auth_engine: Engine, auth_settings: Settings,
 ) -> None:
