@@ -12,6 +12,7 @@ import { createPickGestures, type PickGesture } from './pickGestures';
 import type { Platform } from './platform';
 import { fileUrl } from './platform';
 import { putMarkup } from './markup';
+import { operationalModule, workspacePage } from './workspaceRoutes';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 export interface WorkspaceViewer {
@@ -20,20 +21,17 @@ export interface WorkspaceViewer {
   print: (index: number, element: HTMLButtonElement) => void;
 }
 
-export type WorkspaceModule = 'lojas' | 'fabrico' | 'biblioteca' | 'producao';
-
 interface WorkflowOptions {
   platform: Platform;
   canWrite: boolean;
   actions?: string[];
   myId: string;
-  showModule: (module: WorkspaceModule) => void;
   showContent: (html: string) => void;
   showViewer: (viewer: WorkspaceViewer) => void;
   showMarks: (selection: MarkSelection, gesture: PickGesture) => void;
 }
 
-export function mountWorkflows({ platform, canWrite, actions, myId, showModule, showContent, showViewer, showMarks }: WorkflowOptions) {
+export function mountWorkflows({ platform, canWrite, actions, myId, showContent, showViewer, showMarks }: WorkflowOptions) {
   const scope = new AbortController();
   const timers = new Set<number>();
   const pickGestures = createPickGestures();
@@ -440,12 +438,11 @@ const sortedLojas = () => Object.values(S.lojas).sort((a,b)=>(a.dataEntrega||"99
 let pendingRender = false;
 function route(){
   pickGestures.clear();
-  const h = location.hash.replace("#","");
+  if (workspacePage(location.hash)) return;
+  const h = location.hash.slice(1);
   if (h.startsWith("artigo-")){ S.view = "artigo"; S.id = h.slice(7); }
   else if (h.startsWith("loja-")){ S.view = "loja"; S.id = h.slice(5); }
-  else if (["lojas","fabrico","biblioteca","producao"].includes(h)){ S.view = h; S.id = null; }
-  else { S.view = "lojas"; S.id = null; }
-  showModule(S.view === "artigo" ? "biblioteca" : S.view === "loja" ? "lojas" : S.view);
+  else { S.view = operationalModule(location.hash); S.id = null; }
   render(true);
 }
 function editingNow(){
@@ -453,6 +450,7 @@ function editingNow(){
   return a && a.dataset && a.dataset.hold !== undefined && $("#main").contains(a);
 }
 function render(force){
+  if (workspacePage(location.hash)) return;
   if (!force && (editingNow() || $("#modal-root").children.length)) { pendingRender = true; return; }
   pendingRender = false;
   const active = document.activeElement, aid = active && active.id, sel = active && active.selectionStart;

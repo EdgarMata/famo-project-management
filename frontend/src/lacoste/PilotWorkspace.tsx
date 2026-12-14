@@ -6,7 +6,7 @@ import {
 import type { MarkSelection } from './MarkActions';
 import { createPickGestures, type PickGesture } from './pickGestures';
 import { operationPoleBadge } from './routingRules';
-import type { WorkspaceModule } from './workflows';
+import type { WorkspaceModule } from './workspaceRoutes';
 
 const headings: Record<WorkspaceModule, string> = {
   lojas: 'Projetos', fabrico: 'Fabrico', biblioteca: 'Biblioteca de artigos', producao: 'Produção',

@@ -1,4 +1,5 @@
 import type { RoutingSettings } from '../lacoste/routingRules';
+import type { ProjectTypeSettings } from '../lacoste/platform';
 
 const api = '/api/v1';
 
@@ -270,6 +271,10 @@ export const savePilotMark = (project: string, item: string, sector: string, pay
 }) => mutate(pilotMarks(project, item) + '/' + encodeURIComponent(sector), 'POST', payload);
 
 export const loadRoutingSettings = (signal?: AbortSignal) => readJson<RoutingSettings>('/routing/settings', signal);
+export const loadProjectTypes = (signal?: AbortSignal) => readJson<ProjectTypeSettings>('/lacoste/project-types', signal);
+export async function saveProjectTypes(settings: ProjectTypeSettings): Promise<ProjectTypeSettings> {
+  return (await mutate('/lacoste/project-types', 'PUT', settings)).json();
+}
 export async function saveRoutingSettings(settings: RoutingSettings): Promise<RoutingSettings> {
   return (await mutate('/routing/settings', 'PUT', settings)).json();
 }
