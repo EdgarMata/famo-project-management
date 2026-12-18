@@ -1,13 +1,15 @@
 """Application administration routes reserved to explicitly provisioned superadmins."""
 
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.identity import access_admin
 from app.modules.identity.permissions import Assignment, assignment_list
@@ -17,10 +19,15 @@ from app.modules.identity.invitations import (
     InviteRequest,
     describe_invitation,
     issue_invitation,
+    lock_email,
     lock_invitation,
+    reject_registered_email,
 )
 from app.modules.identity.models import UserAccount, UserInvitation
+from app.modules.identity.password import PasswordPolicyError, validate_password_policy
+from app.modules.identity.permissions import RoleAssignment
 from app.modules.identity.schemas import AuthenticatedUserResponse
+from app.modules.identity.service import create_user
 
 router = APIRouter(
     prefix="/admin", tags=["administration"], dependencies=[Depends(require_superadmin)]
@@ -30,12 +37,20 @@ router = APIRouter(
 class AdminUserResponse(AuthenticatedUserResponse):
     is_superadmin: bool
     assignments: list[Assignment]
+    email: str | None
+    created_by: UUID | None
+    created_at: datetime
+
+
+class DirectUserRequest(InviteRequest):
+    password: str = Field(min_length=1, max_length=1024)
 
 
 def describe_user(db: Session, user: UserAccount) -> AdminUserResponse:
     return AdminUserResponse(
         **AuthenticatedUserResponse.model_validate(user, from_attributes=True).model_dump(),
         is_superadmin=user.is_superadmin, assignments=assignment_list(db, user),
+        email=user.email, created_by=user.created_by, created_at=user.created_at,
     )
 
 
@@ -43,6 +58,33 @@ def describe_user(db: Session, user: UserAccount) -> AdminUserResponse:
 def list_users(response: Response, db: Session = Depends(get_db_session)) -> list[AdminUserResponse]:
     response.headers["Cache-Control"] = "private, no-store"
     return [describe_user(db, user) for user in db.scalars(select(UserAccount).order_by(UserAccount.username))]
+
+
+@router.post("/users", status_code=201, response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])
+def create_direct_user(
+    payload: DirectUserRequest, request: Request, response: Response,
+    actor: UserAccount = Depends(require_superadmin), db: Session = Depends(get_db_session),
+) -> AdminUserResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    lock_email(db, payload.email)
+    reject_registered_email(db, payload.email)
+    invite = db.scalar(select(UserInvitation).where(UserInvitation.email == payload.email))
+    if invite is not None and describe_invitation(invite).status == "pending":
+        raise AppError(status_code=409, code="invitation_pending", message="Já existe um convite pendente para este e-mail.")
+    try:
+        validate_password_policy(payload.password, settings=request.app.state.settings, username=payload.email)
+        user = create_user(
+            db, username=f"user-{uuid4().hex}", display_name=payload.email.split("@")[0],
+            password=payload.password, password_service=request.app.state.password_service,
+        )
+    except PasswordPolicyError as exc:
+        raise AppError(status_code=422, code="invalid_password", message=str(exc)) from exc
+    user.email = payload.email
+    user.created_by = actor.id
+    user.must_change_password = True
+    db.add(RoleAssignment(user_id=user.id, role="operator"))
+    db.commit()
+    return describe_user(db, user)
 
 
 @router.get("/permissions")
@@ -93,6 +135,8 @@ def create_invitation(
     settings: Settings = Depends(get_app_settings),
 ) -> InvitationResponse:
     response.headers["Cache-Control"] = "private, no-store"
+    lock_email(db, payload.email)
+    reject_registered_email(db, payload.email)
     invite = UserInvitation(email=payload.email)
     db.add(invite)
     return issue_invitation(db, invite, settings)
@@ -104,7 +148,10 @@ def resend_invitation(
     settings: Settings = Depends(get_app_settings),
 ) -> InvitationResponse:
     response.headers["Cache-Control"] = "private, no-store"
-    return issue_invitation(db, lock_invitation(db, invite_id), settings)
+    invite = lock_invitation(db, invite_id)
+    lock_email(db, invite.email)
+    reject_registered_email(db, invite.email)
+    return issue_invitation(db, invite, settings)
 
 
 @router.post("/invitations/{invite_id}/revoke", response_model=InvitationResponse, dependencies=[Depends(require_csrf)])

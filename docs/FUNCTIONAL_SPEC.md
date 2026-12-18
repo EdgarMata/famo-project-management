@@ -55,6 +55,8 @@ C: acesso por utilizador e palavra-passe. P: contas individuais, alteração de 
 
 Fluxo: abrir aplicação → autenticar → resolver permissões e contexto do terminal → apresentar área inicial → registar ações com identidade individual → terminar sessão. Nunca atribuir uma picagem apenas ao terminal.
 
+O Superadmin pode criar uma conta diretamente com e-mail normalizado e palavra-passe temporária, sem envio de e-mail. A conta começa como Operador sem âmbito. O primeiro acesso usa o e-mail e exige uma palavra-passe diferente; até à alteração, apenas são permitidos a mudança e o fim de sessão. A API impõe a restrição e roda a sessão após a alteração. As contas anteriores continuam a poder autenticar-se pelo nome de utilizador e mantém-se a aceitação de convites. Um e-mail de conta existente ou de convite pendente impede a criação direta.
+
 ### FS-011 — Perfis (P)
 
 | Ação | Admin. | Gestor | GT | Resp. produção | Operador | Logística | Instalação | Consulta |

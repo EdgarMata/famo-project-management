@@ -8,7 +8,7 @@ import {
 import { ArticleDetail } from './ArticleDetail';
 import { type ArticleAction, ArticleForm, DeleteArticle } from './ArticleDialog';
 import { Thumbnail } from './Drawings';
-import { Login } from './Login';
+import { FirstPassword, Login } from './Login';
 import { InvitationAcceptance } from './InvitationAcceptance';
 
 const routes = [
@@ -200,7 +200,6 @@ export function CatalogueApp({ Workspace, invitationToken }: {
   const [pendingInvite, setPendingInvite] = useState(invitationToken);
 
   useEffect(() => {
-    if (invitationToken) return;
     const controller = new AbortController();
     void whoAmI(controller.signal).then(setIdentity).catch((error: unknown) => {
       if (controller.signal.aborted) return;
@@ -212,15 +211,21 @@ export function CatalogueApp({ Workspace, invitationToken }: {
 
   function signedIn(session: Identity) {
     window.history.replaceState(null, '', '/' + window.location.search + (window.location.hash || (Workspace ? '#lojas' : '#biblioteca')));
+    setPendingInvite(undefined);
     setAcceptedUsername('');
     setIdentity(session);
   }
 
   const signedOut = useCallback(() => {
     window.history.replaceState(null, '', '/login' + window.location.search);
+    setPendingInvite(undefined);
     setIdentity(null);
   }, []);
 
+  if (failed) return <main className="empty"><p role="alert">Não foi possível verificar a sessão.</p>
+    <button className="btn" onClick={() => window.location.reload()}>Tentar novamente</button></main>;
+  if (identity === undefined) return <main className="empty">A carregar dados…</main>;
+  if (identity?.must_change_password) return <FirstPassword onComplete={signedIn} onLogout={signedOut} />;
   if (pendingInvite) {
     return <InvitationAcceptance token={pendingInvite} onAccepted={(username) => {
       window.history.replaceState(null, '', '/login');
@@ -229,9 +234,6 @@ export function CatalogueApp({ Workspace, invitationToken }: {
       setIdentity(null);
     }} />;
   }
-  if (failed) return <main className="empty"><p role="alert">Não foi possível verificar a sessão.</p>
-    <button className="btn" onClick={() => window.location.reload()}>Tentar novamente</button></main>;
-  if (identity === undefined) return <main className="empty">A carregar dados…</main>;
   return identity
     ? Workspace ? <Workspace identity={identity} onLogout={signedOut} />
       : <Catalogue canWrite={identity.can_write_articles} onLogout={signedOut} />

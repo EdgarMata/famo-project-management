@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -86,7 +86,9 @@ def authenticate_user(
     """Validate credentials with constant-cost timing mitigation and transparent Argon2id rehash."""
     lookup_username = normalize_username_for_lookup(raw_username)
     user = db.execute(
-        select(UserAccount).where(UserAccount.username == lookup_username)
+        select(UserAccount)
+        .where(or_(UserAccount.username == lookup_username, UserAccount.email == lookup_username))
+        .with_for_update()
     ).scalar_one_or_none()
 
     if user is None:

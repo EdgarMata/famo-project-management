@@ -11,10 +11,10 @@ import logging
 import os
 import subprocess
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from email.message import EmailMessage
 from smtplib import SMTPException
-from threading import Barrier
+from threading import Barrier, Event
 from uuid import uuid4
 
 from fastapi import Depends
@@ -110,6 +110,7 @@ def auth_engine(auth_settings: Settings) -> Iterator[Engine]:
             conn.execute(delete(PermissionChange))
             conn.execute(delete(AuthSession))
             conn.execute(delete(UserInvitation))
+            conn.execute(delete(UserAccount).where(UserAccount.created_by.is_not(None)))
             conn.execute(delete(UserAccount))
         engine.dispose()
 
@@ -1184,6 +1185,109 @@ def _invitation_token(message: EmailMessage) -> str:
 def _accepted_payload(token: str, username: str, password: str) -> dict:
     return {"token": token, "username": username, "display_name": "Conta convidada de teste",
             "password": password, "password_confirmation": password}
+
+
+def test_direct_user_password_change_and_permissions(
+    auth_engine: Engine, auth_settings: Settings, invitation_mailbox: list[EmailMessage],
+) -> None:
+    root_password, admin_password, temporary, new_password = (uuid4().hex for _ in range(4))
+    root = _seed_user(auth_engine, auth_settings, username="root.directo", password=root_password, is_superadmin=True)
+    operational = _seed_user(auth_engine, auth_settings, username="admin.directo", password=admin_password)
+    app = create_app(auth_settings.model_copy(update={"invite_mail_mode": "capture"}))
+    root_client, admin_client, new_client = TestClient(app), TestClient(app), TestClient(app)
+    assert _invitation_login(root_client, root.username, root_password).status_code == 200
+    assert _invitation_login(admin_client, operational.username, admin_password).status_code == 200
+    access = {"active": True, "assignments": [{"role": "admin", "project": "", "pole": "", "sector": ""}]}
+    assert root_client.put(f"/api/v1/admin/users/{operational.id}/access",
+                           headers=_invitation_headers(root_client), json=access).status_code == 200
+    url = "/api/v1/admin/users"
+    payload = {"email": "  Ensaio@Example.Test  ", "password": temporary}
+    assert admin_client.post(url, headers=_invitation_headers(admin_client), json=payload).status_code == 403
+    assert root_client.post(url, headers=_invitation_headers(root_client),
+                            json={"email": "invalido", "password": temporary}).status_code == 422
+    created = root_client.post(url, headers=_invitation_headers(root_client), json=payload)
+    assert created.status_code == 201
+    account = created.json()
+    assert account["email"] == "ensaio@example.test"
+    assert account["created_by"] == str(root.id) and account["created_at"]
+    assert account["assignments"] == [{"role": "operator", "project": "", "pole": "", "sector": ""}]
+    assert temporary not in created.text and "password_hash" not in created.text
+    assert invitation_mailbox == []
+    assert root_client.post(url, headers=_invitation_headers(root_client), json=payload).status_code == 409
+    assert root_client.post("/api/v1/admin/invitations", headers=_invitation_headers(root_client),
+                            json={"email": "ensaio@example.test"}).status_code == 409
+    invite = root_client.post("/api/v1/admin/invitations", headers=_invitation_headers(root_client),
+                              json={"email": "pendente@example.test"})
+    assert invite.status_code == 201 and len(invitation_mailbox) == 1
+    assert root_client.post(url, headers=_invitation_headers(root_client),
+                            json={"email": "pendente@example.test", "password": temporary}).status_code == 409
+    assert root_client.put(f"{url}/{account['id']}/access",
+                           headers=_invitation_headers(root_client), json=access).status_code == 200
+
+    login = _invitation_login(new_client, " ENSAIO@example.test ", temporary)
+    assert login.status_code == 200 and login.json()["must_change_password"] is True
+    old_token = new_client.cookies.get("famo_session")
+    assert new_client.get("/api/v1/auth/me").json()["must_change_password"] is True
+    for path in ("/api/v1/lacoste/snapshot", "/api/v1/articles",
+                 "/api/v1/articles/00000000-0000-0000-0000-000000000001/documents/00000000-0000-0000-0000-000000000002",
+                 "/api/v1/lacoste/assets/test.pdf", "/api/v1/admin/users"):
+        assert new_client.get(path).status_code == 403
+    assert _invitation_login(new_client, root.username, root_password).status_code == 403
+    change = "/api/v1/auth/change-password"
+    assert new_client.post(change, headers=_invitation_headers(new_client),
+                           json={"password": temporary, "password_confirmation": temporary}).status_code == 422
+    assert new_client.post(change, headers=_invitation_headers(new_client),
+                           json={"password": new_password, "password_confirmation": "outra"}).status_code == 422
+    result = new_client.post(change, headers=_invitation_headers(new_client),
+                             json={"password": new_password, "password_confirmation": new_password})
+    assert result.status_code == 200 and result.json()["must_change_password"] is False
+    assert temporary not in result.text and new_password not in result.text
+    assert new_client.cookies.get("famo_session") != old_token
+    assert new_client.get("/api/v1/lacoste/snapshot").status_code == 200
+    replay = TestClient(app)
+    replay.cookies.set("famo_session", old_token)
+    assert replay.get("/api/v1/auth/me").status_code == 401
+    assert _invitation_login(replay, "ensaio@example.test", temporary).status_code == 401
+    assert _invitation_login(replay, "ensaio@example.test", new_password).status_code == 200
+    assert _invitation_login(TestClient(app), operational.username, admin_password).status_code == 200
+
+
+def test_temporary_login_racing_password_change_is_revoked(
+    auth_engine: Engine, auth_settings: Settings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root_password, temporary, new_password = (uuid4().hex for _ in range(3))
+    _seed_user(auth_engine, auth_settings, username="root.race", password=root_password, is_superadmin=True)
+    app = create_app(auth_settings)
+    root, first, concurrent = TestClient(app), TestClient(app), TestClient(app)
+    assert _invitation_login(root, "root.race", root_password).status_code == 200
+    assert root.post("/api/v1/admin/users", headers=_invitation_headers(root),
+                     json={"email": "race@example.test", "password": temporary}).status_code == 201
+    assert _invitation_login(first, "race@example.test", temporary).status_code == 200
+    headers = _invitation_headers(first)
+    entered, release = Event(), Event()
+    password_service = app.state.password_service
+    original_verify = password_service.verify_password
+
+    def blocked_verify(stored_hash: str, candidate: str) -> bool:
+        if candidate == temporary:
+            entered.set()
+            assert release.wait(timeout=10)
+        return original_verify(stored_hash, candidate)
+
+    monkeypatch.setattr(password_service, "verify_password", blocked_verify)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        login = pool.submit(_invitation_login, concurrent, "race@example.test", temporary)
+        assert entered.wait(timeout=10)
+        change = pool.submit(first.post, "/api/v1/auth/change-password", headers=headers,
+                             json={"password": new_password, "password_confirmation": new_password})
+        try:
+            with pytest.raises(FutureTimeoutError):
+                change.result(timeout=0.5)
+        finally:
+            release.set()
+        assert login.result(timeout=10).status_code == 200
+        assert change.result(timeout=10).status_code == 200
+    assert concurrent.get("/api/v1/auth/me").status_code == 401
 
 
 def test_invitation_admin_delivery_and_normal_account(

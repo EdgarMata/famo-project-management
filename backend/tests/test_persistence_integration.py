@@ -189,7 +189,7 @@ def test_readiness_endpoint_with_real_postgresql_available(pg_settings: Settings
 def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     pg_engine: Engine,
 ) -> None:
-    """Alembic must upgrade to 20261214_0012, downgrade cleanly, re-upgrade, and respect role separation."""
+    """Alembic must upgrade to head, downgrade cleanly, re-upgrade, and respect role separation."""
     migrator_env = _build_migrator_env()
 
     def run_alembic(*args: str) -> str:
@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261214_0012" in current_head
+    assert "20261218_0013" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -248,11 +248,26 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     article_id = internal_id("article", "artigo-migracao")
     component_id, operator_id = uuid4(), uuid4()
     with transactional_session(create_session_factory(pg_engine)) as session:
+        session.execute(text(
+            "INSERT INTO user_account (id, username, display_name, password_hash, is_superadmin) "
+            "VALUES (:id, :username, :display_name, :password_hash, :is_superadmin)"
+        ), [
+            {"id": uuid4(), "username": "admin.migracao", "display_name": "Admin de ensaio",
+             "password_hash": uuid4().hex, "is_superadmin": True},
+            {"id": operator_id, "username": "operador.migracao", "display_name": "Operador de ensaio",
+             "password_hash": uuid4().hex, "is_superadmin": False},
+        ])
+        session.execute(text(
+            "INSERT INTO user_invitation (id, email, token_digest, issued_at, expires_at, "
+            "accepted_at, accepted_user_id, delivery) VALUES "
+            "(:id, :email, :digest, now(), now() + interval '1 day', now(), :user_id, 'sent')"
+        ), {"id": uuid4(), "email": "migracao@example.test", "digest": uuid4().hex + uuid4().hex,
+            "user_id": operator_id})
+        session.execute(text(
+            "INSERT INTO user_invitation (id, email, token_digest, issued_at, expires_at, delivery) "
+            "VALUES (:id, :email, :digest, now(), now() + interval '1 day', 'sent')"
+        ), {"id": uuid4(), "email": "pendente@example.test", "digest": uuid4().hex + uuid4().hex})
         session.add_all([
-            UserAccount(username="admin.migracao", display_name="Admin de ensaio", password_hash=uuid4().hex,
-                        is_superadmin=True),
-            UserAccount(id=operator_id, username="operador.migracao", display_name="Operador de ensaio",
-                        password_hash=uuid4().hex, is_superadmin=False),
             Article(
                 id=article_id, lacoste_id="artigo-migracao", reference="MIGRACAO", name="Artigo de ensaio",
                 category="Ensaio", description="", dimensions="", furniture_quantity=1, revision="A",
@@ -291,6 +306,31 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
         run_alembic("upgrade", revision)
         assert revision in run_alembic("current")
         assert preserved_rows() == before_upgrade
+
+    with pg_engine.connect() as conn:
+        invitations_before = conn.execute(text(
+            "SELECT count(*), md5(jsonb_agg(to_jsonb(row_data) ORDER BY id)::text) "
+            "FROM user_invitation AS row_data"
+        )).one()
+        assert invitations_before[0] == 2
+    run_alembic("upgrade", "20261218_0013")
+    assert "20261218_0013" in run_alembic("current")
+    with pg_engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT count(*) FROM user_account WHERE NOT must_change_password AND created_by IS NULL"
+        )).scalar_one() == 2
+        assert conn.execute(text(
+            "SELECT email FROM user_account WHERE id = :id"
+        ), {"id": operator_id}).scalar_one() == "migracao@example.test"
+        digest = conn.execute(text(
+            "SELECT md5(jsonb_agg(to_jsonb(row_data) - ARRAY['email', 'created_by', 'must_change_password'] "
+            "ORDER BY id)::text) FROM user_account AS row_data"
+        )).scalar_one()
+        assert digest == before_upgrade[0][1]
+        assert conn.execute(text(
+            "SELECT count(*), md5(jsonb_agg(to_jsonb(row_data) ORDER BY id)::text) "
+            "FROM user_invitation AS row_data"
+        )).one() == invitations_before
 
     with pg_engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM pilot_operational_admin")).scalar_one() == 0

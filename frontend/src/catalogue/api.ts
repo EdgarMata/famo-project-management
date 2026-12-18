@@ -6,6 +6,7 @@ const api = '/api/v1';
 export interface Identity {
   can_write_articles: boolean;
   is_superadmin: boolean;
+  must_change_password?: boolean;
   access_pending?: boolean;
   profile_actions?: string[];
   user: { id: string; username: string; display_name: string };
@@ -15,6 +16,7 @@ export type AdminUser = Identity['user'] & {
   active: boolean;
   is_superadmin: boolean;
   assignments: Assignment[];
+  email?: string | null;
 };
 
 export type Role = 'superadmin' | 'admin' | 'technical' | 'production' | 'operator';
@@ -142,7 +144,13 @@ export async function login(username: string, password: string): Promise<Identit
   return (await mutate('/auth/login', 'POST', { username, password })).json();
 }
 export const logout = () => mutate('/auth/logout', 'POST');
+export async function changePassword(password: string, passwordConfirmation: string): Promise<Identity> {
+  return (await mutate('/auth/change-password', 'POST', { password, password_confirmation: passwordConfirmation })).json();
+}
 export const listAdminUsers = (signal: AbortSignal) => readJson<AdminUser[]>('/admin/users', signal);
+export async function createAdminUser(email: string, password: string): Promise<AdminUser> {
+  return (await mutate('/admin/users', 'POST', { email, password })).json();
+}
 export const loadMatrix = (signal: AbortSignal) => readJson<Matrix>('/admin/permissions', signal);
 export const loadProjectOptions = (signal: AbortSignal) => readJson<ProjectOptions>('/admin/projects', signal);
 export async function saveMatrix(changes: MatrixChange[]): Promise<Matrix> {

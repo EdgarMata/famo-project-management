@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -12,15 +13,17 @@ from app.modules.identity.csrf import generate_csrf_token, set_csrf_cookie
 from app.modules.identity.dependencies import (
     get_app_settings,
     get_current_session,
+    reject_restricted_session,
     require_csrf,
 )
-from app.modules.identity.models import AuthSession
+from app.modules.identity.models import AuthSession, UserAccount
 from app.modules.identity.permissions import Access
-from app.modules.identity.password import PasswordService
+from app.modules.identity.password import PasswordPolicyError, PasswordService
 from app.modules.identity.rate_limit import LoginRateLimiter
 from app.modules.identity.schemas import (
     AuthenticatedUserResponse,
     AuthMeResponse,
+    ChangePasswordRequest,
     CsrfTokenResponse,
     LoginRequest,
     LogoutResponse,
@@ -31,6 +34,7 @@ from app.modules.identity.service import (
     authenticate_user,
     create_auth_session,
     revoke_session_by_token,
+    revoke_user_sessions,
 )
 
 logger = logging.getLogger("app.auth")
@@ -74,10 +78,11 @@ def _build_me_response(db: Session, auth_session: AuthSession) -> AuthMeResponse
     user = auth_session.user
     access = Access(db, user)
     return AuthMeResponse(
-        can_write_articles=access.global_action("technical.edit"),
+        can_write_articles=not user.must_change_password and access.global_action("technical.edit"),
         access_pending=access.awaiting_scope(),
-        profile_actions=sorted(access.global_actions),
-        is_superadmin=user.is_superadmin,
+        profile_actions=[] if user.must_change_password else sorted(access.global_actions),
+        must_change_password=user.must_change_password,
+        is_superadmin=user.is_superadmin and not user.must_change_password,
         user=AuthenticatedUserResponse(
             id=user.id,
             username=user.username,
@@ -117,7 +122,7 @@ def get_csrf_token(
 @router.post(
     "/login",
     response_model=AuthMeResponse,
-    dependencies=[Depends(require_csrf)],
+    dependencies=[Depends(require_csrf), Depends(reject_restricted_session)],
 )
 def login(
     payload: LoginRequest,
@@ -213,6 +218,38 @@ def login(
         },
     )
     return _build_me_response(db, auth_session)
+
+
+@router.post("/change-password", response_model=AuthMeResponse, dependencies=[Depends(require_csrf)])
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    auth_session: AuthSession = Depends(get_current_session),
+    db: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+) -> AuthMeResponse:
+    _set_no_store_headers(response)
+    user = db.scalar(select(UserAccount).where(UserAccount.id == auth_session.user_id).with_for_update())
+    if user is None or not user.must_change_password:
+        raise AppError(status_code=409, code="password_change_unavailable", message="Esta alteração já não está disponível.")
+    if payload.password != payload.password_confirmation:
+        raise AppError(status_code=422, code="password_confirmation", message="As palavras-passe não coincidem.")
+    password_service: PasswordService = request.app.state.password_service
+    if password_service.verify_password(user.password_hash, payload.password):
+        raise AppError(status_code=422, code="password_unchanged", message="A nova palavra-passe deve ser diferente da temporária.")
+    try:
+        new_hash = password_service.hash_password(payload.password, username=user.email or user.username)
+    except PasswordPolicyError as exc:
+        raise AppError(status_code=422, code="invalid_password", message=str(exc)) from exc
+    user.password_hash = new_hash
+    user.must_change_password = False
+    revoke_user_sessions(db, user_id=user.id)
+    new_session, raw_token = create_auth_session(db, user=user, settings=settings)
+    db.commit()
+    _set_session_cookie(response, raw_token=raw_token, settings=settings)
+    set_csrf_cookie(response, token=generate_csrf_token(), settings=settings)
+    return _build_me_response(db, new_session)
 
 
 @router.get("/me", response_model=AuthMeResponse)

@@ -1,7 +1,7 @@
 import { PermissionsPanel, UsersPanel } from './AccessAdmin';
 import { type FormEvent, useEffect, useState } from 'react';
 
-import { type AdminUser, ApiError, type Invitation, changeInvitation, inviteUser, listAdminUsers, listInvitations } from '../catalogue/api';
+import { type AdminUser, ApiError, type Invitation, changeInvitation, createAdminUser, inviteUser, listAdminUsers, listInvitations } from '../catalogue/api';
 
 import { PreparedSection, WorkspacePageFrame } from './WorkspacePages';
 import type { AdminSection } from './workspaceRoutes';
@@ -37,6 +37,8 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (section === 'permissoes') return;
@@ -75,8 +77,24 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
     void save(() => inviteUser(email), () => form.reset());
   }
 
+  async function createUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setError(''); setNotice(''); setBusy(true);
+    try {
+      const user = await createAdminUser(String(data.get('email')), String(data.get('password')));
+      setUsers(current => [...current, user]);
+      form.reset(); setCreating(false);
+      setNotice('Utilizador criado. Entregue-lhe a palavra-passe temporária em segurança.');
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(false); }
+  }
+
   return <div className="workspace-admin">
     {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
     {section === 'convites' && <section aria-labelledby="invite-title">
       <h3 id="invite-title">Convites</h3>
       <form className="bar admin-invite-form" method="post" onSubmit={create}>
@@ -102,8 +120,22 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
       </div>}
       {!loading && !error && invites.length === 0 && <p>Sem convites.</p>}
     </section>}
-    {section === 'utilizadores' && (loading ? <p role="status">A carregar…</p>
-      : <UsersPanel users={users} onSave={user => setUsers(current => current.map(row => row.id === user.id ? user : row))} />)}
+    {section === 'utilizadores' && (loading ? <p role="status">A carregar…</p> : <>
+      {!creating && <button className="btn pri admin-create-trigger" type="button" onClick={() => setCreating(true)}>Criar utilizador</button>}
+      {creating && <form className="access-editor admin-create-form" aria-label="Criar utilizador" onSubmit={event => void createUser(event)}>
+        <div className="admin-create-intro">
+          <h3>Criar utilizador</h3>
+          <p>A conta começa como Operador sem âmbito. Entregue a palavra-passe diretamente à pessoa.</p>
+        </div>
+        <div className="admin-create-fields">
+          <label>E-mail <input className="in" type="email" name="email" maxLength={254} required /></label>
+          <label>Palavra-passe temporária <input className="in" type="password" name="password" autoComplete="new-password" maxLength={1024} required /></label>
+        </div>
+        <div className="bar"><button className="btn pri" disabled={busy}>Criar utilizador</button>
+          <button className="btn" type="button" disabled={busy} onClick={() => setCreating(false)}>Cancelar</button></div>
+      </form>}
+      <UsersPanel users={users} onSave={user => setUsers(current => current.map(row => row.id === user.id ? user : row))} />
+    </>)}
     {section === 'permissoes' && <PermissionsPanel />}
   </div>;
 }
