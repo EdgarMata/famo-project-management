@@ -100,8 +100,7 @@ export function PilotWorkspace({ module, onLogout, markRevision, showMarks }: {
     })).filter(item => item.operations.length),
   })).filter(project => !operational || project.items.length);
 
-  return <div className="pilot-workspace">
-    <h2>{headings[module]}</h2>
+  return <div className="pilot-workspace" aria-label={headings[module]}>
     {module === 'lojas' && (work?.projects.length ?? 0) > 0 && <div className="bar">
       <label>Tipo de projeto <select className="in" aria-label="Filtrar por tipo de projeto"
         value={typeFilter} onChange={event => setTypeFilter(event.currentTarget.value)}>

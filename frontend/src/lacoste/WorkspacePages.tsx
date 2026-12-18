@@ -1,10 +1,12 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useId, useRef, useState, type ReactNode } from 'react';
 
-import { importPreviewPath, moduleSections, type FuturePage, type WorkspaceModule } from './workspaceRoutes';
+import { TopBarTitleContext } from './topBarTitle';
+import { futurePageTitles, moduleSections, moduleSubmenus, type FuturePage, type WorkspaceModule } from './workspaceRoutes';
 
 export function WorkspacePageFrame({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="workspace-page" aria-labelledby="workspace-title">
-    <h2 id="workspace-title" tabIndex={-1}>{title}</h2>
+  const inTopBar = useContext(TopBarTitleContext);
+  return <section className="workspace-page" aria-labelledby={inTopBar ? 'workspace-title' : 'workspace-page-title'}>
+    {!inTopBar && <h2 id="workspace-page-title" tabIndex={-1}>{title}</h2>}
     {children}
   </section>;
 }
@@ -19,7 +21,7 @@ export function PreparedSection({ title, children }: { title: string; children: 
 
 const futureContent = {
   inicio: {
-    title: 'Acompanhamento',
+    title: futurePageTitles.inicio,
     sections: [
       ['Estado dos projetos', 'Consultar o estado dos projetos, o trabalho pendente e os bloqueios.'],
     ],
@@ -28,6 +30,18 @@ const futureContent = {
     title: moduleSections.lojas.title, parent: 'lojas',
     sections: [
       ['Zonas', 'Organizar as áreas de cada projeto e as respetivas linhas de fornecimento.'],
+      ['Documentação', 'Consultar a documentação técnica nas zonas e no projeto.'],
+    ],
+  },
+  'lojas-zonas': {
+    title: 'Zonas', parent: 'lojas',
+    sections: [
+      ['Zonas', 'Organizar as áreas de cada projeto e as respetivas linhas de fornecimento.'],
+    ],
+  },
+  'lojas-documentacao': {
+    title: 'Documentação', parent: 'lojas',
+    sections: [
       ['Documentação', 'Consultar a documentação técnica nas zonas e no projeto.'],
     ],
   },
@@ -43,7 +57,25 @@ const futureContent = {
     sections: [
       ['Ocorrências', 'Registar e acompanhar incidentes do fabrico.'],
       ['Tarefas', 'Consultar trabalhos atribuídos e o respetivo estado.'],
-      ['Refabrico', 'Acompanhar necessidades de refabrico ligadas ao trabalho original.'],
+      ['Retrabalho', 'Acompanhar necessidades de retrabalho ligadas ao trabalho original.'],
+    ],
+  },
+  'fabrico-ocorrencias': {
+    title: 'Ocorrências', parent: 'fabrico',
+    sections: [
+      ['Ocorrências', 'Registar e acompanhar incidentes do fabrico.'],
+    ],
+  },
+  'fabrico-tarefas': {
+    title: 'Tarefas', parent: 'fabrico',
+    sections: [
+      ['Tarefas', 'Consultar trabalhos atribuídos e o respetivo estado.'],
+    ],
+  },
+  'fabrico-retrabalho': {
+    title: 'Retrabalho', parent: 'fabrico',
+    sections: [
+      ['Retrabalho', 'Acompanhar necessidades de retrabalho ligadas ao trabalho original.'],
     ],
   },
   producao: {
@@ -51,6 +83,24 @@ const futureContent = {
     sections: [
       ['Libertação', 'Confirmar as necessidades e as operações elegíveis antes de libertar trabalho.'],
       ['Prioridades', 'Organizar a sequência do trabalho libertado.'],
+      ['Lotes', 'Consultar os grupos de trabalho e acompanhar a execução.'],
+    ],
+  },
+  'producao-libertacao': {
+    title: 'Libertação', parent: 'producao',
+    sections: [
+      ['Libertação', 'Confirmar as necessidades e as operações elegíveis antes de libertar trabalho.'],
+    ],
+  },
+  'producao-prioridades': {
+    title: 'Prioridades', parent: 'producao',
+    sections: [
+      ['Prioridades', 'Organizar a sequência do trabalho libertado.'],
+    ],
+  },
+  'producao-lotes': {
+    title: 'Lotes', parent: 'producao',
+    sections: [
       ['Lotes', 'Consultar os grupos de trabalho e acompanhar a execução.'],
     ],
   },
@@ -85,12 +135,11 @@ export function FutureWorkspacePage({ area }: { area: FuturePage }) {
   </WorkspacePageFrame>;
 }
 
-export function ModuleSectionLinks({ module, canPreviewImport }: { module: WorkspaceModule; canPreviewImport: boolean }) {
+export function ModuleSectionLinks({ module }: { module: WorkspaceModule }) {
+  if (moduleSubmenus[module]?.length) return null;
   const section = moduleSections[module];
   return <nav className="workspace-sections module-section-links" aria-label="Secções do módulo">
     <a className="btn sm" href={'#' + section.path}>{section.title}</a>
-    {module === 'biblioteca' && canPreviewImport &&
-      <a className="btn sm" href={'#' + importPreviewPath}>Pré-visualizar assistente de importação</a>}
   </nav>;
 }
 

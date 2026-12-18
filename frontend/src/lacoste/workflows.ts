@@ -5,7 +5,7 @@
  * and React owns the workspace, view mounting and document viewer.
  */
 import type { Selection } from '../catalogue/Drawings';
-import { cutListUrl } from '../catalogue/api';
+import { cutListUrl, getPilotMarks, savePilotMark } from '../catalogue/api';
 import { applyRouting, associateCnc, eligibleOperationPoles, materialLabels as TIPO_LBL, materialType as tipoMaterial, mergeCutRows, operationPoleBadge, pieceSteps } from './routingRules';
 import type { MarkSelection } from './MarkActions';
 import { createPickGestures, type PickGesture } from './pickGestures';
@@ -498,7 +498,7 @@ function vLojasM(){
   const q = S.qLoja.toLowerCase();
   const list = lojasDoTab(all).filter(l => matchesProjectType(l) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
   return `
-  <div class="mhead"><h2>Projetos</h2><button class="btn pri" data-act="nova-loja">+ Novo projeto</button></div>
+  <div class="mhead"><span class="grow"></span><button class="btn pri" data-act="nova-loja">+ Novo projeto</button></div>
   <input class="in search mfull" id="q-loja" type="search" placeholder="Procurar projeto…" value="${esc(S.qLoja)}" data-act="qloja">
   ${projectTypeFilter()}
   ${lojasTabHtml(all)}
@@ -534,14 +534,13 @@ function vLojas(){
     <div class="card tile ${late?"t-bad":"t-mut"}"><div class="k">Atrasados</div><div class="v" style="color:${late?'var(--bad)':'inherit'}">${late}</div></div>
   </div>
   <div class="bar">
-    <h2>Projetos / encomendas</h2>
+    ${lojasTabHtml(all)}
     <span class="grow"></span>
     <input class="in search" id="q-loja" placeholder="Procurar projeto, nº, cidade…" value="${esc(S.qLoja)}" data-act="qloja">
     <select class="in" id="f-estado" data-act="festado"><option value="">Todos os estados</option>${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${S.fEstado===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select>
     ${projectTypeFilter()}
     <button class="btn pri" data-act="nova-loja">+ Novo projeto</button>
   </div>
-  ${lojasTabHtml(all)}
   ${list.length ? `<div class="card tw"><table class="rt">
     <thead><tr><th class="stripe"></th><th>Projeto</th><th>Tipo de projeto</th><th>Nº encomenda</th><th>Local</th><th>Entrega</th><th>Estado</th><th>Fabrico</th><th class="num">Artigos</th><th class="num">Peças</th><th></th></tr></thead>
     <tbody>${list.map(l => { const d = dueInfo(l); const pg = lojaProg(l); return `
@@ -676,7 +675,7 @@ function vBiblioteca(){
   const used = {}; Object.values(S.lojas).forEach(l => (l.itens||[]).forEach(i => used[i.artigoId] = (used[i.artigoId]||0)+1));
   return `
   <div class="bar">
-    <h2>Biblioteca de artigos</h2><span class="muted">${arts.length} artigos</span>
+    <span class="muted">${arts.length} artigos</span>
     <span class="grow"></span>
     <input class="in search" id="q-art" placeholder="Procurar referência, nome ou peça…" value="${esc(S.q)}" data-act="qart">
     ${cats.length ? `<select class="in" id="f-cat" data-act="fcat"><option value="">Todas as categorias</option>${cats.map(c=>`<option ${S.fCat===c?"selected":""}>${esc(c)}</option>`).join("")}</select>` : ""}
@@ -874,9 +873,9 @@ function vFabrico(){
   if (!todas.length) return `<div class="card empty"><h3>Ainda não há projetos</h3><a class="btn pri" href="#lojas">Ir para Projetos</a></div>`;
   const ativas = all.filter(l => l.estado !== "Expedida");
   const histTabs = `<div class="subtabs" role="tablist"><button class="${!hist?"on":""}" data-act="fhist" data-h="0" role="tab">Em curso<span class="cnt">${todas.length - nHist}</span></button><button class="${hist?"on":""}" data-act="fhist" data-h="1" role="tab">Histórico Fabrico<span class="cnt">${nHist}</span></button></div>`;
-  const head = `<div class="bar"><h2>Fabrico</h2><span class="grow"></span>
-    ${hist ? "" : `<div class="seg" role="group" aria-label="Vista"><button class="${S.fabMode==="loja"?"on":""}" data-act="fmode" data-m="loja">Por projeto</button><button class="${S.fabMode==="setor"?"on":""}" data-act="fmode" data-m="setor">Por setor (picagem)</button></div>`}</div>` + histTabs;
-  if (!all.length) return head + `<div class="card empty"><h3>${hist ? "Ainda não há projetos no histórico" : "Todos os projetos já foram enviados"}</h3><p>${hist ? "Um projeto passa para aqui quando todos os artigos estiverem 100% enviados para o Polo 1." : "Veja-as no Histórico Fabrico."}</p></div>`;
+  const modeTabs = hist ? "" : `<div class="subtabs" role="group" aria-label="Vista"><button class="${S.fabMode==="loja"?"on":""}" data-act="fmode" data-m="loja">Por projeto</button><button class="${S.fabMode==="setor"?"on":""}" data-act="fmode" data-m="setor">Por setor (picagem)</button></div>`;
+  const titleBar = "";
+  if (!all.length) return titleBar + `<div class="bar">${histTabs}<span class="grow"></span>${modeTabs}</div><div class="card empty"><h3>${hist ? "Ainda não há projetos no histórico" : "Todos os projetos já foram enviados"}</h3><p>${hist ? "Um projeto passa para aqui quando todos os artigos estiverem 100% enviados para o Polo 1." : "Veja-as no Histórico Fabrico."}</p></div>`;
   if (S.fabMode === "setor" && !hist){
     const rows = [];
     const pend = {}; SETORES.forEach(x => pend[x.k] = 0);
@@ -887,7 +886,7 @@ function vFabrico(){
       if (c.need && poleMatches(S.fabPole, locate(l.id, it.uid, S.fabSetor)) && (S.fabDone || c.st !== "done"))
         rows.push({l, it, a:S.artigos[it.artigoId], c, st});
     }
-    if (MOBILE()) return head + `
+    if (MOBILE()) return titleBar + histTabs + modeTabs + `
     <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
     <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${esc(x.t)} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
     <div class="mrow"><b style="flex:1">${esc(setorT(S.fabSetor))} · ${rows.filter(r=>r.c.st!=="done").length} por fazer</b><label class="muted" style="font-size:13px"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Concluídos</label></div>
@@ -898,8 +897,8 @@ function vFabrico(){
           ${r.c.st==="done" ? `<span class="pill p-pronta">Concluído</span>` : !locate(r.l.id, r.it.uid, S.fabSetor)
           ? '' : `<button class="btn pri" data-act="pick-all" data-l="${esc(r.l.id)}" data-u="${esc(r.it.uid)}" data-s="${S.fabSetor}">✓ Concluir</button>`}</div>
       </div>`; }).join("")}</div>` : `<div class="mempty">Nada pendente em ${esc(setorT(S.fabSetor))}.</div>`}`;
-    return head + `
-    <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
+    return titleBar + `
+    <div class="bar">${histTabs}${poleFilter("fab-pole", S.fabPole)}<span class="grow"></span>${modeTabs}</div>
     <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${esc(x.t)} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
     <div class="bar"><h3>${esc(setorT(S.fabSetor))}</h3><span class="muted">${rows.filter(r=>r.c.st!=="done").length} artigos por concluir · ordenado por data de entrega</span><span class="grow"></span>
       <label class="muted"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Mostrar concluídos</label></div>
@@ -924,7 +923,7 @@ function vFabrico(){
   const ftab = hist ? "enviados" : S.fabTab === "enviados" ? "enviados" : "fabrico";
   const vis = hist ? itens : itens.filter(x => ftab === "enviados" ? x.env : !x.env);
   const ult = hist ? lojaUltEnvio(l) : "";
-  if (MOBILE()) return head + `
+  if (MOBILE()) return titleBar + histTabs + modeTabs + `
   <select class="in mfull" id="f-loja" data-act="floja" aria-label="Projeto">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}</option>`).join("")}</select>
   <div class="mcard">
     <div class="mrow msub"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${concl}/${itens.length} concluídos</span></div>
@@ -944,8 +943,9 @@ function vFabrico(){
         return pickButton(l, it, c, x.k, `<span class="k">${esc(x.a)}</span><span class="v">${c.st === "done" ? "✓" : c.done + "/" + c.need}</span>`, "mchip");
       }).join("")}</div>
     </div>`; }).join("")}</div>`}`;
-  return head + `
+  return titleBar + `
   <div class="bar">
+    ${histTabs}
     <select class="in" id="f-loja" data-act="floja" aria-label="Projeto">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}${x.estado==="Expedida"?" (expedido)":""}</option>`).join("")}</select>
     ${hist ? `<span class="pill p-env">✓ 100% enviada para o Polo 1</span>${ult ? `<span class="muted">Último envio ${fmtDT(ult)}</span>` : ""}` : `<span class="pill ${estadoClass(l.estado)}">${esc(l.estado)}</span><span class="due ${d.cls}">Entrega ${fmtDate(l.dataEntrega)} · ${d.txt}</span>`}
     <span class="grow"></span><a class="btn" href="#loja-${esc(l.id)}">Abrir projeto</a>
@@ -955,7 +955,7 @@ function vFabrico(){
     <div class="card tile"><div class="k">Artigos concluídos</div><div class="v">${concl} / ${itens.length}</div></div>
     <div class="card tile"><div class="k">Picagens feitas</div><div class="v">${pg.d} / ${pg.t}</div></div>
   </div>
-  ${itens.length && !hist ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico" role="tab">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados" role="tab">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}
+  ${!hist ? `<div class="bar">${itens.length ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico" role="tab">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados" role="tab">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}<span class="grow"></span>${modeTabs}</div>` : ""}
   ${itens.length && !vis.length ? `<div class="card empty"><h3>${ftab==="enviados" ? "Ainda não há artigos enviados" : "Todos os artigos deste projeto já foram enviados"}</h3><p>${ftab==="enviados" ? "Um artigo passa para aqui quando a quantidade do projeto estiver toda enviada para o Polo 1." : "Veja-os no separador Enviados."}</p></div>` : ""}
   ${vis.length ? `<div class="card tw"><table class="rt">
     <thead><tr><th style="width:64px"></th><th>Artigo</th><th class="num">Qtd</th><th>Fase atual</th><th>Avanço</th>${SETORES.map(x=>`<th class="pc" title="${esc(x.t)}">${esc(x.a)}</th>`).join("")}</tr></thead>
@@ -975,44 +975,262 @@ function itemFabModal(lojaId, uid){
   const comps = compsOf(a);
   const rowsCorte = a.codigos || [];
   const qItem = num(it.qtd);
-  const cur = {};
-  SETORES.forEach(x => cur[x.k] = (S.picks[pickId(lojaId, uid, x.k)] || {}).comps || {});
+  const savedMeta = {};
+  const saved = new Map();
+  SETORES.forEach(x => {
+    const compsSaved = (S.picks[pickId(lojaId, uid, x.k)] || {}).comps || {};
+    savedMeta[x.k] = { ...compsSaved };
+    saved.set(x.k, new Set(Object.keys(compsSaved)));
+  });
+  const draft = new Map();
+  const opsBySector = new Map();
+  let opsLoaded = false;
+  let busy = false;
+  const defaultHint = "Selecione os setores a marcar e clique em Gravar picagens. Para corrigir ou anular picagens já gravadas, use Gerir picagens.";
+  let notice = { text: defaultHint, tone: "" };
   const fmtTs = ts => { const d = new Date(ts); return isNaN(d) ? "" : d.toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
+  const isSaved = (k, compUid) => Boolean(saved.get(k)?.has(compUid));
+  const isDraft = (k, compUid) => Boolean(draft.get(k)?.has(compUid));
+  const canRecordSector = k => {
+    if (!opsLoaded) return !S.ro;
+    const op = opsBySector.get(k);
+    return Boolean(op && (op.can_record || op.can_record_all));
+  };
+  const recordBlockedReason = k => {
+    const op = opsBySector.get(k);
+    if (op && !op.pole) return `${setorT(k)} precisa de polo atribuído em Gerir picagens antes de picar.`;
+    return `Sem permissão para registar picagens em ${setorT(k)}.`;
+  };
+  const eligiblePendingSteps = () => {
+    const list = [];
+    for (const c of comps) {
+      for (const k of c.processo) {
+        if (!isSaved(k, c.uid) && canRecordSector(k)) list.push({ k, compUid: c.uid });
+      }
+    }
+    return list;
+  };
+  const skippedPoleSectors = () => {
+    if (!opsLoaded) return [];
+    const missing = new Set();
+    for (const c of comps) {
+      for (const k of c.processo) {
+        if (isSaved(k, c.uid)) continue;
+        const op = opsBySector.get(k);
+        if (op && !op.pole) missing.add(setorT(k));
+      }
+    }
+    return [...missing];
+  };
+  const draftCount = () => {
+    let total = 0;
+    for (const set of draft.values()) total += set.size;
+    return total;
+  };
+  const syncOperations = operations => {
+    opsBySector.clear();
+    for (const op of operations) {
+      opsBySector.set(op.sector, op);
+      const set = new Set(op.completed || []);
+      saved.set(op.sector, set);
+      const pendingDraft = draft.get(op.sector);
+      if (pendingDraft) {
+        for (const id of [...pendingDraft]) {
+          if (set.has(id) || !(op.can_record || op.can_record_all)) pendingDraft.delete(id);
+        }
+        if (!pendingDraft.size) draft.delete(op.sector);
+      }
+    }
+    opsLoaded = true;
+  };
+  const sentCount = enviado(lojaId, uid);
+  const fullySent = (qItem > 0 && sentCount >= qItem) || lojaFab100(l);
   const m = openModal(`<header><h2><span class="mono">${esc(a.ref)}</span> · ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
     <div class="bar"><span class="muted">${esc(a.nome||"")} · <b>${fmt(qItem)}</b> un. neste projeto · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</span><span class="grow"></span>${(a.desenhosGerais||[]).length ? `<button class="btn sm" id="if-geral">Ver desenho geral</button>` : ""}<span id="if-prog"></span></div>
     <div class="ifab" id="if-list"></div>
-    <p class="muted" style="margin:0;font-size:12px">Abra um setor para registar, corrigir ou anular picagens.</p>
+    <div class="ifab-hint"><button type="button" class="btn sm" id="if-select-all">Selecionar todos</button><p class="ifab-msg" id="if-msg" role="status"></p></div>
   </div>
-  <footer><button class="btn pri" id="if-marks">Gerir picagens</button><button class="btn pri" id="if-envio">Envio para Polo 1</button><span class="muted" style="font-size:12.5px">${(() => { const e = enviado(lojaId, uid); return e ? `Já enviados: <b>${fmt(e)}</b> de ${fmt(qItem)}` : ""; })()}</span><button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button><button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}${enviado(lojaId, uid) > 0 ? `<button class="btn danger" id="if-anular">Anular envio</button>` : ""}<span style="flex:1"></span><button class="btn" data-close>Cancelar</button></footer>`, "wide");
+  <footer><button class="btn pri" id="if-marks">Gerir picagens</button>${fullySent ? "" : '<button class="btn pri" id="if-envio">Envio para Polo 1</button>'}${sentCount ? `<span class="muted ifab-sent">Já enviados: <b>${fmt(sentCount)}</b> de ${fmt(qItem)}</span>` : ""}<button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button>${fullySent ? "" : '<button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>'}${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}<span style="flex:1"></span><button class="btn" id="if-close" data-close>Fechar</button><button class="btn pri" id="if-save" disabled>Gravar picagens</button></footer>`, "wide");
   const draw = () => {
+    if (!m.isConnected) return;
     let tot = 0, done = 0;
     putMarkup($("#if-list", m), comps.map(c => {
       const r = rowsCorte.find(x => (x.uid || "") === c.uid) || {};
       const steps = c.processo;
-      const nDone = steps.filter(k => cur[k][c.uid]).length; tot += steps.length; done += nDone;
+      const nDone = steps.filter(k => isSaved(k, c.uid) || isDraft(k, c.uid)).length; tot += steps.length; done += nDone;
       const di = c.conjunto ? -1 : compDoDesenho(a, r.peca);
       return `<div class="ifab-row ${c.conjunto?"conj":""} ${steps.length && nDone===steps.length?"done":""}">
         <div><div class="pn">${c.conjunto ? "Artigo completo (conjunto)" : esc(r.peca || c.nome)}</div>
           <div class="ps">${c.conjunto ? `${fmt(qItem)} un.` : `${esc(r.obs||"")}${r.obs?" · ":""}${esc(r.placa||"")}${maqsOf(r.modulo).length ? ` · <b>CNC: ${maqsOf(r.modulo).join(" / ")}</b>` : ""} · ${fmt(c.qtd)}/un. → <b>${fmt(c.qtd * qItem)}</b> peças${(() => { const ce = compEnviado(lojaId, uid, c.uid); return ce ? ` · <span style="color:var(--accent);font-weight:600">Polo 1: ${fmt(ce)} enviadas</span>` : ""; })()}`}</div></div>
-        <div class="steps">${steps.length ? steps.map((k,j) => { const on = !!cur[k][c.uid]; const info = on && cur[k][c.uid].em ? fmtTs(cur[k][c.uid].em) : "";
-            return `${j?'<span class="ar">›</span>':""}<button class="step ${on?"on":""}" data-k="${k}" data-c="${esc(c.uid)}" title="${esc(setorT(k))}${info?" · "+info:""}"><span class="ck">${on?"✓":""}</span>${esc(setorT(k))}</button>`; }).join("")
+        <div class="steps">${steps.length ? steps.map((k,j) => {
+            const savedOn = isSaved(k, c.uid);
+            const draftOn = isDraft(k, c.uid);
+            const on = savedOn || draftOn;
+            const blocked = opsLoaded && !savedOn && !canRecordSector(k);
+            const meta = savedMeta[k]?.[c.uid];
+            const info = savedOn && meta?.em ? fmtTs(meta.em) : draftOn ? "Por gravar" : blocked ? recordBlockedReason(k) : "";
+            return `${j?'<span class="ar">›</span>':""}<button type="button" class="step ${on?"on":""} ${draftOn?"chg":""} ${blocked?"step-blocked":""}" data-k="${k}" data-c="${esc(c.uid)}" aria-pressed="${on}" title="${esc(setorT(k))}${info?" · "+esc(info):""}"><span class="ck">${on?"✓":""}</span>${esc(setorT(k))}</button>`;
+          }).join("")
           : `<span class="muted">Sem gama operatória definida</span>`}</div>
         <div>${di >= 0 ? `<button class="btn sm" data-dw="${di}">Ver desenho</button>` : `<span class="muted" style="font-size:11.5px">${c.conjunto ? "" : "sem desenho"}</span>`}</div>
       </div>`; }).join("") || `<div class="empty">Este artigo ainda não tem lista de corte.</div>`);
     putMarkup($("#if-prog", m), tot ? progHtml(done/tot) : "");
+    const eligible = eligiblePendingSteps();
+    const allSelected = eligible.length > 0 && eligible.every(({ k, compUid }) => isDraft(k, compUid));
+    const selectAllBtn = $("#if-select-all", m);
+    selectAllBtn.textContent = allSelected ? "Limpar seleção" : "Selecionar todos";
+    selectAllBtn.disabled = busy || eligible.length === 0;
+    const msgEl = $("#if-msg", m);
+    msgEl.textContent = notice.text;
+    msgEl.className = "ifab-msg" + (notice.tone ? " " + notice.tone : "");
+    msgEl.setAttribute("role", notice.tone === "error" || notice.tone === "warn" ? "alert" : "status");
+    const pendingTotal = draftCount();
+    const saveBtn = $("#if-save", m);
+    saveBtn.disabled = busy || pendingTotal === 0;
+    saveBtn.textContent = busy ? "A gravar…" : pendingTotal > 0 ? `Gravar picagens (${pendingTotal})` : "Gravar picagens";
+    $("#if-close", m).textContent = pendingTotal > 0 ? "Cancelar" : "Fechar";
   };
   draw();
+  getPilotMarks(lojaId, uid, scope.signal).then(operations => {
+    if (!m.isConnected || scope.signal.aborted) return;
+    syncOperations(operations);
+    draw();
+  }).catch(() => {});
   $("#if-list", m).addEventListener("click", e => {
     const b = e.target.closest(".step");
-    if (b) { pickClicks(lojaId, uid, b.dataset.k, e); return; }
+    if (b) {
+      if (busy) return;
+      const k = b.dataset.k, compUid = b.dataset.c;
+      if (isSaved(k, compUid)) {
+        notice = { text: "Picagem já gravada. Para corrigir ou anular com motivo, use Gerir picagens.", tone: "warn" };
+        draw();
+        return;
+      }
+      if (opsLoaded && !canRecordSector(k)) {
+        notice = { text: recordBlockedReason(k), tone: "warn" };
+        draw();
+        return;
+      }
+      let set = draft.get(k);
+      if (set?.has(compUid)) {
+        set.delete(compUid);
+        if (!set.size) draft.delete(k);
+      } else {
+        if (!set) { set = new Set(); draft.set(k, set); }
+        set.add(compUid);
+      }
+      const n = draftCount();
+      notice = n > 0
+        ? { text: `${n} ${n === 1 ? "picagem selecionada" : "picagens selecionadas"}. Clique em Gravar picagens para guardar.`, tone: "" }
+        : { text: defaultHint, tone: "" };
+      draw();
+      return;
+    }
     const d = e.target.closest("[data-dw]"); if (d) viewDrawing("componentes", +d.dataset.dw, a.id);
   });
-  $("#if-envio", m).onclick = () => envioDialog(lojaId, uid);
+  $("#if-select-all", m).onclick = () => {
+    if (busy) return;
+    const eligible = eligiblePendingSteps();
+    const allSelected = eligible.length > 0 && eligible.every(({ k, compUid }) => isDraft(k, compUid));
+    if (allSelected) {
+      draft.clear();
+      notice = { text: defaultHint, tone: "" };
+    } else {
+      for (const { k, compUid } of eligible) {
+        let set = draft.get(k);
+        if (!set) { set = new Set(); draft.set(k, set); }
+        set.add(compUid);
+      }
+      const n = draftCount();
+      const missingPoles = skippedPoleSectors();
+      notice = missingPoles.length
+        ? { text: `${n === 1 ? "Selecionada 1 picagem elegível" : `Selecionadas ${n} picagens elegíveis`}. ${missingPoles.join(", ")} ${missingPoles.length === 1 ? "precisa" : "precisam"} de polo atribuído em Gerir picagens.`, tone: "warn" }
+        : { text: `Selecionadas todas as picagens pendentes (${n}). Clique em Gravar picagens para guardar.`, tone: "" };
+    }
+    draw();
+  };
+  $("#if-save", m).onclick = async () => {
+    if (busy || draftCount() === 0) return;
+    busy = true;
+    notice = { text: "A gravar picagens…", tone: "" };
+    draw();
+    let savedSectors = 0;
+    const errors = [];
+    try {
+      const freshOps = await getPilotMarks(lojaId, uid, scope.signal);
+      if (!m.isConnected || scope.signal.aborted) return;
+      syncOperations(freshOps);
+      const orderedSectors = [
+        ...SETORES.map(x => x.k).filter(k => draft.has(k)),
+        ...[...draft.keys()].filter(k => !SETORES.some(x => x.k === k)),
+      ];
+      const now = new Date().toISOString();
+      for (const k of orderedSectors) {
+        const selected = [...(draft.get(k) || [])].filter(id => !isSaved(k, id));
+        if (!selected.length) { draft.delete(k); continue; }
+        const op = opsBySector.get(k);
+        if (!op) { errors.push(`${setorT(k)}: operação indisponível.`); continue; }
+        const validIds = new Set((op.components || []).map(c => c.id));
+        const toRecord = selected.filter(id => validIds.has(id) && !(op.completed || []).includes(id));
+        if (!toRecord.length) { draft.delete(k); continue; }
+        const pendingOp = (op.components || []).map(c => c.id).filter(id => !(op.completed || []).includes(id));
+        try {
+          if (op.can_record) {
+            await savePilotMark(lojaId, uid, k, { action: "record", components: toRecord, version: op.version });
+          } else if (op.can_record_all && pendingOp.every(id => toRecord.includes(id))) {
+            await savePilotMark(lojaId, uid, k, { action: "record_all", components: [], version: op.version });
+          } else if (!op.pole) {
+            errors.push(recordBlockedReason(k));
+            continue;
+          } else if (op.can_record_all) {
+            errors.push(`${setorT(k)}: o seu perfil só permite gravar todos os componentes do setor em conjunto.`);
+            continue;
+          } else {
+            errors.push(recordBlockedReason(k));
+            continue;
+          }
+          savedSectors++;
+          let savedSet = saved.get(k);
+          if (!savedSet) { savedSet = new Set(); saved.set(k, savedSet); }
+          if (!savedMeta[k]) savedMeta[k] = {};
+          for (const id of toRecord) {
+            savedSet.add(id);
+            savedMeta[k][id] = { em: now, por: myId };
+          }
+          draft.delete(k);
+        } catch (err) {
+          errors.push(`${setorT(k)}: ${err instanceof Error ? err.message : "não foi possível gravar."}`);
+        }
+      }
+      if (savedSectors > 0) {
+        void platform.poll(true);
+        try {
+          const updatedOps = await getPilotMarks(lojaId, uid, scope.signal);
+          if (m.isConnected && !scope.signal.aborted) syncOperations(updatedOps);
+        } catch {}
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : "Não foi possível carregar o estado das picagens.");
+    } finally {
+      busy = false;
+      if (m.isConnected && !scope.signal.aborted) {
+        if (!errors.length) {
+          notice = { text: savedSectors === 1 ? "Picagem gravada." : "Picagens gravadas.", tone: "ok" };
+          toast(notice.text);
+        } else if (savedSectors > 0) {
+          notice = { text: `Parte das picagens foi gravada. ${errors.join(" ")}`, tone: "warn" };
+        } else {
+          notice = { text: errors.join(" "), tone: "error" };
+        }
+        draw();
+      }
+    }
+  };
+  if ($("#if-envio", m)) $("#if-envio", m).onclick = () => envioDialog(lojaId, uid);
   if ($("#if-geral", m)) $("#if-geral", m).onclick = () => { const ds = a.desenhosGerais || []; const i = Math.max(0, ds.findIndex(d => d.tipo === "pdf" && /^10\./.test(d.nome || ""))); viewDrawing("desenhosGerais", i, a.id); };
-  if ($("#if-anular", m)) $("#if-anular", m).onclick = () => anularDialog(lojaId, uid);
   $("#if-etq", m).onclick = () => envioDialog(lojaId, uid, true);
-  $("#if-reg", m).onclick = () => envioDialog(lojaId, uid, false, true);
+  if ($("#if-reg", m)) $("#if-reg", m).onclick = () => envioDialog(lojaId, uid, false, true);
   if ($("#if-hist", m)) $("#if-hist", m).onclick = () => enviosDialog(lojaId, uid);
   $("#if-marks", m).onclick = () => pickModal(lojaId, uid);
 }
@@ -1663,8 +1881,9 @@ function vProducao(){
       <tbody>${linhas.map(r=>`<tr>${multi?`<td>${esc(r.loja)}</td>`:""}<td class="mono">${artLink(r.artId, r.ref||r.artigo)}</td><td class="num">${fmt(r.artQtd)}</td>${COLS.map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`).join("")}</tbody>
       <tfoot><tr><td colspan="${COLS.length+(multi?3:2)}">${linhas.length} linhas</td><td class="num">${fmt(totPecas)}</td></tr></tfoot></table></div>`;
   return `
-  <div class="bar"><h2>Lista de produção</h2><span class="grow"></span>
+  <div class="bar">
     <div class="seg" role="group" aria-label="Modo"><button class="${S.prodMode==="consolidado"?"on":""}" data-act="pmode" data-m="consolidado">Lista de corte (junta)</button><button class="${S.prodMode==="artigo"?"on":""}" data-act="pmode" data-m="artigo">Por artigo</button></div>
+    <span class="grow"></span>
     <button class="btn pri" data-act="criar-lista" title="Lista de corte de um projeto inteiro ou de um artigo, multiplicada pelas quantidades, para Excel">＋ Criar lista de corte</button>
     <button class="btn" data-act="centros-maq" title="Atualiza as máquinas a partir dos programas CNC das pastas e mostra as peças por máquina">🔍 Pesquisar Centros de Máquina</button><input type="file" id="in-progs" webkitdirectory directory multiple hidden data-act="progs">
     <button class="btn" data-act="copiar-prod" ${lojas.length?"":"disabled"}>Copiar</button>
