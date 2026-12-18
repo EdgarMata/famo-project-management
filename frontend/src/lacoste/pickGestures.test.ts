@@ -33,20 +33,26 @@ describe('Gestos de picagem', () => {
     expect(activate.mock.calls).toEqual([['annul_all']]);
   });
 
-  it('abre diretamente por teclado ou toque e mantém as operações independentes', () => {
+  it('suporta 1, 2 e 3 toques em dispositivos móveis e abre diretamente por teclado', () => {
     const gestures = createPickGestures();
+    const touch = () => new PointerEvent('click', { pointerType: 'touch', detail: 1 });
     const first = vi.fn();
     const second = vi.fn();
-    gestures.click('first', mouse(), true, first);
-    gestures.click('second', mouse(), true, second);
-    gestures.click('first', mouse(), true, first);
+
+    gestures.click('first', touch(), true, first);
+    gestures.click('second', touch(), true, second);
+    gestures.click('first', touch(), true, first);
     vi.runAllTimers();
     expect(first.mock.calls).toEqual([['record_all']]);
     expect(second.mock.calls).toEqual([['open']]);
 
+    gestures.click('first', touch(), true, first);
+    gestures.click('first', touch(), true, first);
+    gestures.click('first', touch(), true, first);
+    expect(first.mock.calls).toEqual([['record_all'], ['annul_all']]);
+
     gestures.click('first', mouse(0), true, first);
-    gestures.click('first', new PointerEvent('click', { pointerType: 'touch', detail: 1 }), true, first);
     gestures.click('first', mouse(2), false, first);
-    expect(first.mock.calls).toEqual([['record_all'], ['open'], ['open'], ['open']]);
+    expect(first.mock.calls).toEqual([['record_all'], ['annul_all'], ['open'], ['open']]);
   });
 });

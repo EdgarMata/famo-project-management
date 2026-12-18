@@ -1095,7 +1095,7 @@ function vFabrico(){
   ${hist ? `<div class="mrow"><span class="pill p-env">✓ 100% enviada para o Polo 1</span>${ult ? `<span class="muted" style="font-size:13px">Último envio ${fmtDT(ult)}</span>` : ""}</div>` : ""}
   ${itens.length && !hist ? `<div class="subtabs" role="tablist"><button class="${ftab==="fabrico"?"on":""}" data-act="fabtab" data-t="fabrico">Em fabrico<span class="cnt">${nFab}</span></button><button class="${ftab==="enviados"?"on":""}" data-act="fabtab" data-t="enviados">Enviados<span class="cnt">${nEnv}</span></button></div>` : ""}
   ${!itens.length ? `<div class="mempty">Este projeto ainda não tem artigos.</div>` : !vis.length ? `<div class="mempty">${ftab==="enviados" ? "Ainda não há artigos enviados." : "Todos os artigos já foram enviados."}</div>` : `
-  <p class="mhint">Toque num setor para abrir os componentes.</p>
+  <p class="mhint">1 toque abre · 2 toques conclui · 3 toques anula.</p>
   <div class="mlist">${vis.map(({it,a,st}) => { const ls = envList(l.id, it.uid), e = enviado(l.id, it.uid), u = ls.filter(x => num(x.qtd) > 0).pop(); return `
     <div class="mcard">
       <button class="mi-top" data-act="item-fab" data-l="${esc(l.id)}" data-u="${esc(it.uid)}">${miniThumb(a)}<div class="mi-txt"><span class="ref">${esc(a.ref)}</span><div class="mi-nome">${esc(a.nome)}</div></div><span class="mqtyb">×${fmt(num(it.qtd))}</span></button>
