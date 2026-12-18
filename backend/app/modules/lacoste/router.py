@@ -22,6 +22,7 @@ from app.modules.identity.dependencies import (
 )
 from app.modules.identity.permissions import Access, forbidden
 from app.modules.lacoste import service
+from app.modules.lacoste.customers import CustomerUpdate, customer_snapshot, save_customers
 from app.modules.lacoste.project_types import ProjectTypeUpdate, save_types, type_snapshot
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.catalogue import create_blob
@@ -69,6 +70,7 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
     data = service.snapshot(db)
     data["project_poles"] = access.poles
     data["project_types"] = type_snapshot(db)["types"]
+    data["customers"] = customer_snapshot(db)["customers"]
     data["routing"] = access.routing.settings
     data["operation_poles"] = access.routing.assignments
     if not access.global_action("drawings.read"):
@@ -86,7 +88,10 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
 @router.get("/backup/snapshot", dependencies=[Depends(require_superadmin)])
 def backup_snapshot(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
-    return service.snapshot(db) | {"project_type_settings": type_snapshot(db)}
+    return service.snapshot(db) | {
+        "project_type_settings": type_snapshot(db),
+        "customer_settings": customer_snapshot(db),
+    }
 
 
 @router.get("/project-types", dependencies=[Depends(require_routing_manager)])
@@ -101,6 +106,20 @@ def update_project_types(payload: ProjectTypeUpdate, response: Response,
     response.headers["Cache-Control"] = "private, no-store"
     service.lock_workspace(db)
     return save_types(db, payload)
+
+
+@router.get("/customers", dependencies=[Depends(require_routing_manager)])
+def get_customers(response: Response, db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return customer_snapshot(db)
+
+
+@router.put("/customers", dependencies=[Depends(require_csrf), Depends(require_routing_manager)])
+def update_customers(payload: CustomerUpdate, response: Response,
+                     db: Session = Depends(get_db_session)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    service.lock_workspace(db)
+    return save_customers(db, payload)
 
 
 @router.get("/cut-export")

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.modules.catalog.models import Article, Blob, Component, Document, Material
 from app.modules.lacoste.contract import check_id, internal_id
+from app.modules.lacoste.customers import validate_customer
 from app.modules.lacoste.routing_config import validate_templates
 
 DIMENSIONS = {
@@ -156,12 +157,13 @@ def _replace_links(db: Session, article: Article, data: dict, codes: dict[str, l
             ))
 
 
-def write_article(db: Session, key: str, data: dict, *, replace: bool) -> bool:
+def write_article(db: Session, key: str, data: dict, *, replace: bool, restoring: bool = False) -> bool:
     article = find_article(db, key, lock=True)
     if article is not None and not replace:
         return False
     previous = (article.lacoste_data or {}) if article is not None else {}
     validate_templates(db, data, previous)
+    validate_customer(db, data, previous.get("customerId"), restoring=restoring)
     previous_rows = previous.get("codigos", [])
     previous_ids = {
         str((previous_rows[row.position].get("uid") or f"r{row.position}")

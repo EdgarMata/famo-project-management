@@ -90,6 +90,7 @@ it('abre Administração e Definições por endereço e percorre as secções pe
     if (input.endsWith('/lacoste/snapshot')) return Response.json({ collections: {} });
     if (input.endsWith('/admin/projects')) return Response.json({ projects: [], poles: {}, sectors: {} });
     if (input.endsWith('/lacoste/project-types')) return Response.json({ revision: 1, types: [] });
+    if (input.endsWith('/lacoste/customers')) return Response.json({ revision: 1, customers: [] });
     if (input.endsWith('/routing/settings')) return Response.json({
       revision: 1, poles: [], operations: [], templates: [],
       rules: { piece: { mdf: [] }, assembly_single: [] },
@@ -150,6 +151,7 @@ it('abre Definições ao Admin operacional e mantém Administração e Dados res
   const fetcher = vi.fn(async (input: string) => {
     if (input.endsWith('/lacoste/snapshot')) return Response.json({ collections: {} });
     if (input.endsWith('/lacoste/project-types')) return Response.json({ revision: 1, types: [] });
+    if (input.endsWith('/lacoste/customers')) return Response.json({ revision: 1, customers: [] });
     if (input.endsWith('/routing/settings')) return Response.json({
       revision: 1, poles: [], operations: [], templates: [],
       rules: { piece: { mdf: [] }, assembly_single: [] },

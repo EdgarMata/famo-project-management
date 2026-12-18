@@ -13,6 +13,7 @@ from app.modules.catalog.service import article_query
 from app.modules.catalog.storage import collect_unused_files
 from app.modules.lacoste.catalogue import exchange_article, find_article, write_article
 from app.modules.lacoste.contract import COLLECTIONS, ImportInput, RecordInput, check_id
+from app.modules.lacoste.customers import restore_customers, validate_customer, validate_project_zones
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.project_types import restore_types, validate_project_type
 
@@ -63,7 +64,7 @@ def _write(db: Session, record: RecordInput, *, replace: bool, require_project_t
     _validate_tree(record.data)
     collection, key, data = record.collection, record.id, record.data
     if collection == "artigos":
-        return write_article(db, key, data, replace=replace)
+        return write_article(db, key, data, replace=replace, restoring=restoring)
     if collection == "lojas":
         for row in _records(data, "itens"):
             check_id(row.get("uid"))
@@ -76,6 +77,8 @@ def _write(db: Session, record: RecordInput, *, replace: bool, require_project_t
         return False
     if collection == "lojas":
         validate_project_type(db, data, stored, require_type=require_project_type, restoring=restoring)
+        validate_customer(db, data, stored.data.get("customerId") if stored else None, restoring=restoring)
+        validate_project_zones(data)
     if stored is not None:
         stored.data = data
     else:
@@ -94,6 +97,8 @@ def import_records(db: Session, request: ImportInput, root: Path, *,
     try:
         if request.project_type_settings is not None:
             restore_types(db, request.project_type_settings, request.replace)
+        if request.customer_settings is not None:
+            restore_customers(db, request.customer_settings, request.replace)
         for record in request.records:
             written += _write(db, record, replace=request.replace, require_project_type=require_project_type,
                               restoring=restoring)

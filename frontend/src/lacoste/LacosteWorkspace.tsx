@@ -9,6 +9,7 @@ import { AdminPage } from './AdminPage';
 import { BackupDialog } from './BackupDialog';
 import { MarksDialog, type MarkSelection } from './MarkActions';
 import { PilotWorkspace } from './PilotWorkspace';
+import { ProjectZonesPage } from './ProjectZonesPage';
 import type { PickGesture } from './pickGestures';
 import { SettingsPage } from './RoutingSettings';
 import { FutureWorkspacePage, ImportWizardPreview, ModuleSectionLinks, WorkspacePageFrame } from './WorkspacePages';
@@ -334,7 +335,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     </>;
   } else if (page.kind === 'future') {
     pageTitle = futurePageTitles[page.area];
-    content = <FutureWorkspacePage area={page.area} />;
+    content = page.area === 'lojas-zonas' && legacyView
+      ? <ProjectZonesPage canWrite={identity.can_write_articles || identity.is_superadmin} refresh={refreshSettings} />
+      : <FutureWorkspacePage area={page.area} />;
   } else if (page.kind === 'import-preview' ? identity.can_write_articles
     : page.kind === 'settings' ? canManageSettings : identity.is_superadmin) {
     pageTitle = page.kind === 'admin' ? 'Administração'

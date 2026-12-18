@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.errors import AppError
+from app.modules.lacoste.customers import Customers
 from app.modules.lacoste.project_types import ProjectTypes
 
 Collection = Literal["artigos", "lojas", "picagens", "envios"]
@@ -49,6 +50,7 @@ class ImportInput(BaseModel):
     records: list[RecordInput] = Field(min_length=1, max_length=10000)
     replace: bool = False
     project_type_settings: ProjectTypes | None = None
+    customer_settings: Customers | None = None
 
 
 class ProfileInput(BaseModel):

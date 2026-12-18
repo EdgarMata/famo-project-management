@@ -221,8 +221,8 @@ const { db, assets, downloads, user } = platform;
 const S = {
   artigos: {}, lojas: {}, picks: {}, envios: {}, loaded: {a:false, l:false, p:false, e:false},
   fabMode: "loja", fabLoja: null, fabSetor: "corte", fabPole: "", fabDone: false,
-  view: "lojas", id: null, artTab: "geral", ro: !canWrite,
-  q: "", qLoja: "", fEstado: "", fProjectType: "", fCat: "",
+  view: "lojas", id: null, artTab: "geral", artView: "grid", artSel: new Set(), ro: !canWrite,
+  q: "", qLoja: "", fEstado: "", fProjectType: "", fCustomer: "", fCat: "", fArtCustomer: "", fArtZone: "", fLojaZona: "",
   prodSel: new Set(), prodExcl: new Set(), prodMode: "consolidado", prodPole: "", prodSector: "",
 };
 const dirty = new Set();          // paths being edited locally
@@ -285,7 +285,7 @@ function toast(msg){
   t.textContent = msg; clearTimeout(toastT); toastT = later(()=>t.remove(), 3500);
 }
 const MOBILE = () => window.matchMedia("(max-width:720px)").matches;
-const RO_OK = new Set(["arttab","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","f-project-type","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
+const RO_OK = new Set(["arttab","art-view","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","f-art-customer","f-art-zone","f-customer","f-loja-zona","f-project-type","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
 async function authorizeCutExport() {
   try { await platform.api("/cut-export"); return true; }
   catch { toast("Sem permissão para exportar a lista de corte."); return false; }
@@ -493,19 +493,73 @@ function projectTypeFilter() {
 }
 const matchesProjectType = project => !S.fProjectType
   || (S.fProjectType === "!sem-tipo" ? !project.projectTypeId : project.projectTypeId === S.fProjectType);
+const customerName = (entity, emptyLabel = "Sem cliente") => {
+  const customer = platform.customers().find(row => row.id === entity?.customerId);
+  return customer ? customer.name + (customer.active ? "" : " (arquivado)") : emptyLabel;
+};
+function customerFilter(action, selected, emptyLabel) {
+  const options = [["", "Todos os clientes"], ["!sem-cliente", emptyLabel],
+    ...platform.customers().map(row => [row.id, row.name + (row.active ? "" : " (arquivado)")])];
+  return `<select class="in" data-act="${action}" aria-label="Filtrar por cliente">${options.map(([id, name]) =>
+    `<option value="${esc(id)}" ${id === selected ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
+}
+const matchesCustomer = (entity, selected) => !selected
+  || (selected === "!sem-cliente" ? !entity.customerId : entity.customerId === selected);
+function orderedZones(zonas) {
+  const list = Array.isArray(zonas) ? zonas.filter(z => z && z.id && z.nome) : [];
+  const byId = new Map(list.map(z => [z.id, z]));
+  const children = new Map();
+  for (const z of list) {
+    const parent = z.parentId && byId.has(z.parentId) && z.parentId !== z.id ? z.parentId : "";
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(z);
+  }
+  const out = [];
+  const visited = new Set();
+  const walk = (parentId, depth, trail) => {
+    for (const z of children.get(parentId) || []) {
+      if (visited.has(z.id)) continue;
+      visited.add(z.id);
+      const nextTrail = [...trail, z.nome];
+      out.push({ ...z, parentId: parentId || "", depth, pathLabel: nextTrail.join(" › ") });
+      walk(z.id, depth + 1, nextTrail);
+    }
+  };
+  walk("", 0, []);
+  return out;
+}
+const zoneDescendants = (zonas, rootId) => {
+  const result = new Set([rootId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const z of zonas || []) {
+      if (z.parentId && result.has(z.parentId) && !result.has(z.id)) {
+        result.add(z.id);
+        grew = true;
+      }
+    }
+  }
+  return result;
+};
 function vLojasM(){
   const all = sortedLojas();
   const q = S.qLoja.toLowerCase();
-  const list = lojasDoTab(all).filter(l => matchesProjectType(l) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
+  const list = lojasDoTab(all).filter(l => matchesProjectType(l) && matchesCustomer(l, S.fCustomer) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais,customerName(l,"")].join(" ").toLowerCase().includes(q)));
   return `
-  <div class="mhead"><span class="grow"></span><button class="btn pri" data-act="nova-loja">+ Novo projeto</button></div>
-  <input class="in search mfull" id="q-loja" type="search" placeholder="Procurar projeto…" value="${esc(S.qLoja)}" data-act="qloja">
-  ${projectTypeFilter()}
+  <div class="mhead">
+    <button class="btn pri" data-act="nova-loja">+ Novo projeto</button>
+    <input class="in search" id="q-loja" type="search" placeholder="Procurar projeto…" value="${esc(S.qLoja)}" data-act="qloja">
+  </div>
+  <div class="mfilters">
+    ${projectTypeFilter()}
+    ${customerFilter("f-customer", S.fCustomer, "Sem cliente")}
+  </div>
   ${lojasTabHtml(all)}
   ${list.length ? `<div class="mlist">${list.map(l => { const d = dueInfo(l), pg = lojaProg(l), n = (l.itens||[]).length; return `
     <a class="mcard ${lojaEnviada(l) ? "mc-env" : ""}" href="#loja-${esc(l.id)}">
       <div class="mrow"><b class="mt">${esc(l.nome)}</b>${estadoLojaHtml(l)}</div>
-      <span class="msub">${esc(projectTypeName(l))}</span>
+      <span class="msub">${esc(projectTypeName(l))}${l.customerId ? ` · ${esc(customerName(l))}` : ""}</span>
       <div class="mrow msub" style="margin-top:6px"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${n} artigo${n===1?"":"s"}</span></div>
       ${pg.t ? `<div class="mprog"><span class="prog"><i style="width:${Math.round(pg.pct*100)}%"></i></span><b>${Math.round(pg.pct*100)}%</b></div>` : ""}
     </a>`; }).join("")}</div>`
@@ -520,7 +574,7 @@ function vLojas(){
   if (MOBILE()) return vLojasM();
   const all = sortedLojas();
   const q = S.qLoja.toLowerCase();
-  const list = lojasDoTab(all).filter(l => matchesProjectType(l) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais].join(" ").toLowerCase().includes(q)));
+  const list = lojasDoTab(all).filter(l => matchesProjectType(l) && matchesCustomer(l, S.fCustomer) && (!S.fEstado || l.estado === S.fEstado) && (!q || [l.nome,l.codigo,l.cidade,l.pais,customerName(l,"")].join(" ").toLowerCase().includes(q)));
   // as lojas enviadas (todos os artigos concluídos) já não contam como ativas nem em produção
   const ativos = all.filter(l => l.estado !== "Expedida" && !lojaEnviada(l));
   const late = ativos.filter(l => { const n = daysTo(l.dataEntrega); return n !== null && n < 0; }).length;
@@ -539,14 +593,16 @@ function vLojas(){
     <input class="in search" id="q-loja" placeholder="Procurar projeto, nº, cidade…" value="${esc(S.qLoja)}" data-act="qloja">
     <select class="in" id="f-estado" data-act="festado"><option value="">Todos os estados</option>${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${S.fEstado===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select>
     ${projectTypeFilter()}
+    ${customerFilter("f-customer", S.fCustomer, "Sem cliente")}
     <button class="btn pri" data-act="nova-loja">+ Novo projeto</button>
   </div>
   ${list.length ? `<div class="card tw"><table class="rt">
-    <thead><tr><th class="stripe"></th><th>Projeto</th><th>Tipo de projeto</th><th>Nº encomenda</th><th>Local</th><th>Entrega</th><th>Estado</th><th>Fabrico</th><th class="num">Artigos</th><th class="num">Peças</th><th></th></tr></thead>
+    <thead><tr><th class="stripe"></th><th>Projeto</th><th>Cliente</th><th>Tipo de projeto</th><th>Nº encomenda</th><th>Local</th><th>Entrega</th><th>Estado</th><th>Fabrico</th><th class="num">Artigos</th><th class="num">Peças</th><th></th></tr></thead>
     <tbody>${list.map(l => { const d = dueInfo(l); const pg = lojaProg(l); return `
       <tr class="click ${lojaEnviada(l) ? "row-env" : ""}" data-go="#loja-${esc(l.id)}">
         <td class="stripe ${lojaEnviada(l) ? "env" : d.cls}"></td>
         <td><span class="storecell"><span class="av" aria-hidden="true">${esc(String(l.nome||"?").trim().slice(0,2).toUpperCase())}</span><b>${esc(l.nome)}</b></span></td>
+        <td>${esc(customerName(l))}</td>
         <td>${esc(projectTypeName(l))}</td>
         <td class="mono">${esc(l.codigo||"—")}</td>
         <td>${esc([l.cidade,l.pais].filter(Boolean).join(", ")||"—")}</td>
@@ -557,7 +613,7 @@ function vLojas(){
         <td class="num">${fmt(artCount(l))}</td>
         <td><button class="btn sm" data-act="prod-loja" data-id="${esc(l.id)}" title="Lista de produção">Lista ▸</button></td>
       </tr>`; }).join("")}</tbody></table></div>`
-  : `<div class="card empty"><h3>${!all.length ? "Ainda não há projetos" : S.lojasTab === "enviadas" && !all.some(lojaEnviada) ? "Ainda não há projetos enviados" : "Nenhum projeto com estes filtros"}</h3><p>${all.length ? "Ajuste a pesquisa, o estado ou o tipo." : "Crie o primeiro projeto e depois adicione-lhe artigos da biblioteca."}</p>${all.length?"":`<button class="btn pri" data-act="nova-loja">+ Novo projeto</button>`}</div>`}`;
+  : `<div class="card empty"><h3>${!all.length ? "Ainda não há projetos" : S.lojasTab === "enviadas" && !all.some(lojaEnviada) ? "Ainda não há projetos enviados" : "Nenhum projeto com estes filtros"}</h3><p>${all.length ? "Ajuste a pesquisa, o estado, o cliente ou o tipo." : "Crie o primeiro projeto e depois adicione-lhe artigos da biblioteca."}</p>${all.length?"":`<button class="btn pri" data-act="nova-loja">+ Novo projeto</button>`}</div>`}`;
 }
 
 /* ---------- view: Projeto ---------- */
@@ -566,21 +622,28 @@ function vLoja(){
   if (!l) return `<div class="card empty"><h3>Projeto não encontrado</h3><a class="btn" href="#lojas">Voltar aos projetos</a></div>`;
   const d = dueInfo(l);
   const itens = l.itens || [];
+  const zonas = orderedZones(l.zonas);
+  const validZoneIds = new Set(zonas.map(z => z.id));
+  if (S.fLojaZona && S.fLojaZona !== "!sem-zona" && !validZoneIds.has(S.fLojaZona)) S.fLojaZona = "";
   // separadores: em curso / concluídos (fase "concluido"); mantém o índice original de cada item
   const todos = itens.map((it, i) => ({it, i, done: !!S.artigos[it.artigoId] && (itemStatus(l.id, it)||{}).fase === "concluido"}));
-  const nConc = todos.filter(x => x.done).length, nCurso = todos.length - nConc;
+  const byZone = todos.filter(({it}) => !S.fLojaZona || (S.fLojaZona === "!sem-zona" ? !it.zonaId : it.zonaId === S.fLojaZona));
+  const nConc = byZone.filter(x => x.done).length, nCurso = byZone.length - nConc;
   const tab = S.lojaTab === "concluido" ? "concluido" : "curso";
-  const vis = todos.filter(x => tab === "concluido" ? x.done : !x.done);
-  if (MOBILE()) return vLojaM(l, d, itens, vis, tab, nCurso, nConc);
+  const vis = byZone.filter(x => tab === "concluido" ? x.done : !x.done);
+  if (MOBILE()) return vLojaM(l, d, itens, vis, tab, nCurso, nConc, zonas);
   return `
   <div class="crumbs"><a href="#lojas">Projetos</a> / ${esc(l.nome)}</div>
   <div class="card pad head">
     <div class="info">
       <div class="bar"><h1>${esc(l.nome)}</h1><span class="pill ${estadoClass(l.estado)}">${esc(projectStateLabel(l.estado||"Em preparação"))}</span></div>
       <div class="kv">
+        <span><b>Cliente</b>${esc(customerName(l))}</span>
+        <span><b>Tipo</b>${esc(projectTypeName(l))}</span>
         <span><b>Nº encomenda</b><span class="mono">${esc(l.codigo||"—")}</span></span>
         <span><b>Local</b>${esc([l.cidade,l.pais].filter(Boolean).join(", ")||"—")}</span>
         <span><b>Entrega</b>${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span>
+        <span><b>Zonas</b>${zonas.length}</span>
         <span><b>Artigos</b>${itens.length} · ${fmt(artCount(l))} peças</span>
       </div>
       ${l.notas ? `<p class="muted" style="margin:4px 0 0;white-space:pre-wrap">${esc(l.notas)}</p>` : ""}
@@ -594,18 +657,27 @@ function vLoja(){
   </div>
   <div class="lojadrop" data-lojadrop="${esc(l.id)}">
   <div class="bar"><h2>Artigos do projeto</h2><span class="muted" style="font-size:12.5px">Arraste para aqui as pastas das referências (ex.: <span class="mono">CLL002X17F - 2UN</span>)</span><span class="grow"></span>
+    <button class="btn" data-act="gerir-zonas">Zonas (${zonas.length})</button>
     <button class="btn" data-act="fab-loja" data-id="${esc(l.id)}">Fabrico ▸</button>
     <button class="btn" data-act="prod-loja" data-id="${esc(l.id)}">Lista de produção ▸</button>
     <button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button></div>
-  ${itens.length ? `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojatab" data-t="curso" role="tab">Em curso<span class="cnt">${nCurso}</span></button><button class="${tab==="concluido"?"on":""}" data-act="lojatab" data-t="concluido" role="tab">Concluído<span class="cnt">${nConc}</span></button></div>` : ""}
-  ${itens.length && !vis.length ? `<div class="card empty"><h3>${tab==="concluido" ? "Ainda não há artigos concluídos" : "Todos os artigos deste projeto estão concluídos"}</h3><p>${tab==="concluido" ? "Os artigos passam para aqui quando ficam concluídos em todos os setores." : "Veja-os no separador Concluído."}</p></div>` : ""}
+  ${(itens.length || zonas.length) ? `<div class="bar">
+    ${itens.length ? `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojatab" data-t="curso" role="tab">Em curso<span class="cnt">${nCurso}</span></button><button class="${tab==="concluido"?"on":""}" data-act="lojatab" data-t="concluido" role="tab">Concluído<span class="cnt">${nConc}</span></button></div>` : ""}
+    ${zonas.length ? `<select class="in" data-act="f-loja-zona" aria-label="Filtrar por zona">
+      <option value="">Todas as zonas (${itens.length})</option>
+      <option value="!sem-zona" ${S.fLojaZona==="!sem-zona"?"selected":""}>Sem zona (${itens.filter(it => !it.zonaId).length})</option>
+      ${zonas.map(z => `<option value="${esc(z.id)}" ${S.fLojaZona===z.id?"selected":""}>${esc(z.pathLabel)} (${itens.filter(it => it.zonaId===z.id).length})</option>`).join("")}
+    </select>` : ""}
+  </div>` : ""}
+  ${itens.length && !vis.length ? `<div class="card empty"><h3>${S.fLojaZona ? "Sem artigos nesta zona" : tab==="concluido" ? "Ainda não há artigos concluídos" : "Todos os artigos deste projeto estão concluídos"}</h3><p>${S.fLojaZona ? "Escolha outra zona ou atribua artigos a esta zona na tabela." : tab==="concluido" ? "Os artigos passam para aqui quando ficam concluídos em todos os setores." : "Veja-os no separador Concluído."}</p></div>` : ""}
   ${vis.length ? `<div class="card tw"><table class="rt">
-    <thead><tr><th style="width:64px"></th><th>Referência</th><th>Artigo</th><th style="width:90px" class="num">Qtd</th><th style="width:130px">Concluído em</th><th>Observações</th><th>Fase</th><th></th></tr></thead>
+    <thead><tr><th style="width:64px"></th><th>Referência</th><th>Artigo</th>${zonas.length ? "<th>Zona</th>" : ""}<th style="width:90px" class="num">Qtd</th><th style="width:130px">Concluído em</th><th>Observações</th><th>Fase</th><th></th></tr></thead>
     <tbody>${vis.map(({it, i}) => { const a = S.artigos[it.artigoId]; return `
       <tr>
         <td>${miniThumb(a)}</td>
         <td class="mono">${a ? `<a href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a>` : "—"}</td>
         <td>${a ? esc(a.nome) : `<span style="color:var(--bad)">Artigo removido da biblioteca</span>`}</td>
+        ${zonas.length ? `<td class="cell"><select class="in" id="it-z-${i}" data-act="item" data-i="${i}" data-f="zonaId" aria-label="Zona"><option value="">Sem zona</option>${zonas.map(z => `<option value="${esc(z.id)}" ${it.zonaId===z.id?"selected":""}>${esc(z.pathLabel)}</option>`).join("")}</select></td>` : ""}
         <td class="cell"><input class="n" id="it-q-${i}" type="number" min="0" step="1" value="${esc(it.qtd)}" data-hold data-act="item" data-i="${i}" data-f="qtd" aria-label="Quantidade"></td>
         <td>${(() => { const d = a ? concluidoEm(l.id, it) : null; return d ? `<b style="color:var(--ok)">${d.toLocaleDateString("pt-PT")}</b>` : `<span class="muted">—</span>`; })()}</td>
         <td class="cell"><input id="it-o-${i}" value="${esc(it.obs||"")}" placeholder="—" data-hold data-act="item" data-i="${i}" data-f="obs" aria-label="Observações"></td>
@@ -616,29 +688,36 @@ function vLoja(){
   <div class="lojadrop-hint">Largue as pastas para adicionar ao projeto</div></div>
   ${emFaltaHtml(l)}`;
 }
-function vLojaM(l, d, itens, vis, tab, nCurso, nConc){
+function vLojaM(l, d, itens, vis, tab, nCurso, nConc, zonas = []){
   const pg = lojaProg(l);
   return `
   <div class="crumbs"><a href="#lojas">‹ Projetos</a></div>
   <div class="mcard">
     <div class="mrow"><b class="mt" style="font-size:20px">${esc(l.nome)}</b><span class="pill ${estadoClass(l.estado)}">${esc(projectStateLabel(l.estado||"Em preparação"))}</span></div>
+    <div class="mrow msub" style="margin-top:4px"><span>${esc(customerName(l))} · ${esc(projectTypeName(l))}</span><span>${zonas.length} zona${zonas.length===1?"":"s"}</span></div>
     <div class="mrow msub" style="margin-top:6px"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${itens.length} artigos · ${fmt(artCount(l))} peças</span></div>
     ${pg.t ? `<div class="mprog"><span class="prog"><i style="width:${Math.round(pg.pct*100)}%"></i></span><b>${Math.round(pg.pct*100)}%</b></div>` : ""}
     <div class="mbtns" style="margin-top:12px"><button class="btn pri" data-act="fab-loja" data-id="${esc(l.id)}">Fabrico ▸</button><button class="btn" data-act="prod-loja" data-id="${esc(l.id)}">Lista de produção ▸</button></div>
     <details class="mmore" style="margin-top:6px"><summary>Mais opções ▾</summary>
       <div class="mbtns" style="margin-top:6px">
         <select class="in mfull" id="estado-loja" data-act="estado-loja" aria-label="Estado">${ESTADOS.map(e=>`<option value="${esc(e.k)}" ${l.estado===e.k?"selected":""}>${esc(projectStateLabel(e.k))}</option>`).join("")}</select>
-        <button class="btn" data-act="add-artigos">+ Adicionar artigos</button><button class="btn" data-act="editar-loja">Editar</button><button class="btn" data-act="duplicar-loja">Duplicar</button><button class="btn danger" data-act="apagar-loja">Apagar</button>
+        <button class="btn" data-act="gerir-zonas">Zonas (${zonas.length})</button><button class="btn" data-act="add-artigos">+ Adicionar artigos</button><button class="btn" data-act="editar-loja">Editar</button><button class="btn" data-act="duplicar-loja">Duplicar</button><button class="btn danger" data-act="apagar-loja">Apagar</button>
       </div></details>
   </div>
+  ${zonas.length ? `<select class="in mfull" data-act="f-loja-zona" aria-label="Filtrar por zona">
+    <option value="">Todas as zonas (${itens.length})</option>
+    <option value="!sem-zona" ${S.fLojaZona==="!sem-zona"?"selected":""}>Sem zona (${itens.filter(it => !it.zonaId).length})</option>
+    ${zonas.map(z => `<option value="${esc(z.id)}" ${S.fLojaZona===z.id?"selected":""}>${esc(z.pathLabel)} (${itens.filter(it => it.zonaId===z.id).length})</option>`).join("")}
+  </select>` : ""}
   ${itens.length ? `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojatab" data-t="curso">Em curso<span class="cnt">${nCurso}</span></button><button class="${tab==="concluido"?"on":""}" data-act="lojatab" data-t="concluido">Concluído<span class="cnt">${nConc}</span></button></div>` : ""}
   ${!itens.length ? `<div class="mempty">Este projeto ainda não tem artigos.<br><br><button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button></div>`
-    : !vis.length ? `<div class="mempty">${tab==="concluido" ? "Ainda não há artigos concluídos." : "Todos os artigos estão concluídos."}</div>`
+    : !vis.length ? `<div class="mempty">${S.fLojaZona ? "Sem artigos nesta zona." : tab==="concluido" ? "Ainda não há artigos concluídos." : "Todos os artigos estão concluídos."}</div>`
     : `<div class="mlist">${vis.map(({it, i}) => { const a = S.artigos[it.artigoId]; const cd = a ? concluidoEm(l.id, it) : null; return `
       <div class="mcard">
         <div class="mi-top">${miniThumb(a)}<div class="mi-txt">${a ? `<a class="ref" href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a><div class="mi-nome">${esc(a.nome)}</div>` : `<span style="color:var(--bad)">Artigo removido da biblioteca</span>`}</div>
           <label class="mqty">Qtd<input id="it-q-${i}" type="number" inputmode="numeric" min="0" step="1" value="${esc(it.qtd)}" data-hold data-act="item" data-i="${i}" data-f="qtd"></label></div>
         <div class="mrow">${a ? faseHtml(itemStatus(l.id, it)) : ""}${cd ? `<span class="due far">em ${cd.toLocaleDateString("pt-PT")}</span>` : ""}<span style="flex:1"></span><button class="btn sm ghost danger" data-act="rm-item" data-i="${i}" title="Retirar do projeto">✕</button></div>
+        ${zonas.length ? `<select class="in mfull" style="margin-top:6px" id="it-z-${i}" data-act="item" data-i="${i}" data-f="zonaId" aria-label="Zona"><option value="">Sem zona</option>${zonas.map(z => `<option value="${esc(z.id)}" ${it.zonaId===z.id?"selected":""}>${esc(z.pathLabel)}</option>`).join("")}</select>` : ""}
         <input class="mobs" id="it-o-${i}" value="${esc(it.obs||"")}" placeholder="Observações" data-hold data-act="item" data-i="${i}" data-f="obs">
       </div>`; }).join("")}</div>`}
   ${emFaltaHtml(l)}`;
@@ -667,34 +746,116 @@ function faltaParaLoja(l, idxs){
 }
 
 /* ---------- view: Biblioteca ---------- */
+function libraryZoneOptions() {
+  const options = [];
+  for (const l of sortedLojas()) {
+    if (S.fArtCustomer && S.fArtCustomer !== "!sem-cliente" && l.customerId !== S.fArtCustomer) continue;
+    for (const z of orderedZones(l.zonas)) {
+      options.push({ key: `${l.id}~${z.id}`, label: `${l.nome} · ${z.pathLabel}` });
+    }
+  }
+  return options;
+}
+function matchesArtZone(a) {
+  if (!S.fArtZone) return true;
+  if (S.fArtZone === "!sem-zona") {
+    return !Object.values(S.lojas).some(l => (l.itens || []).some(it => it.artigoId === a.id && it.zonaId));
+  }
+  const sep = S.fArtZone.indexOf("~");
+  if (sep < 0) return true;
+  const lojaId = S.fArtZone.slice(0, sep), zonaId = S.fArtZone.slice(sep + 1);
+  const l = S.lojas[lojaId];
+  return Boolean(l && (l.itens || []).some(it => it.artigoId === a.id && it.zonaId === zonaId));
+}
 function vBiblioteca(){
   const arts = sortedArtigos();
   const cats = [...new Set(arts.map(a=>a.categoria).filter(Boolean))].sort();
+  const customers = platform.customers();
+  const hasCustomers = customers.length > 0;
+  const zoneOptions = libraryZoneOptions();
+  if (S.fArtZone && S.fArtZone !== "!sem-zona" && !zoneOptions.some(opt => opt.key === S.fArtZone)) S.fArtZone = "";
   const q = S.q.toLowerCase();
-  const list = arts.filter(a => (!S.fCat || a.categoria === S.fCat) && (!q || [a.ref,a.nome,a.categoria,a.descricao].join(" ").toLowerCase().includes(q) || (a.codigos||[]).some(c => [c.peca,c.programa].join(" ").toLowerCase().includes(q))));
+  const list = arts.filter(a => (!S.fCat || a.categoria === S.fCat) && matchesCustomer(a, S.fArtCustomer) && matchesArtZone(a) && (!q || [a.ref,a.nome,a.categoria,a.descricao,customerName(a,"")].join(" ").toLowerCase().includes(q) || (a.codigos||[]).some(c => [c.peca,c.programa].join(" ").toLowerCase().includes(q))));
   const used = {}; Object.values(S.lojas).forEach(l => (l.itens||[]).forEach(i => used[i.artigoId] = (used[i.artigoId]||0)+1));
-  return `
-  <div class="bar">
-    <span class="muted">${arts.length} artigos</span>
+  const artIds = new Set(arts.map(a => a.id));
+  for (const id of [...S.artSel]) if (!artIds.has(id)) S.artSel.delete(id);
+  const toolsMenu = `<details class="bib-tools">
+    <summary class="btn">Importar / Ferramentas ▾</summary>
+    <div class="bib-tools-menu" role="menu">
+      ${assets ? `<button type="button" class="btn ghost" role="menuitem" data-act="import-pasta" title="Escolha a pasta com uma subpasta por referência: cria os artigos, associa o folder.jpg e carrega o Excel LISTA DE CORTE">Importar pasta de referências</button>` : ""}
+      <button type="button" class="btn ghost" role="menuitem" data-act="import-artigos">Importar Excel</button>
+      <button type="button" class="btn ghost" role="menuitem" data-act="placas">Tipos de placa</button>
+      <button type="button" class="btn ghost" role="menuitem" data-act="regras">Gama operatória automática</button>
+      ${!S.ro ? `<a class="btn ghost" role="menuitem" href="#definicoes/clientes">Gerir clientes</a>` : ""}
+    </div>
+  </details>`;
+  const viewSwitch = `<div class="subtabs" role="group" aria-label="Vista da biblioteca">
+    <button type="button" class="${S.artView !== "list" ? "on" : ""}" data-act="art-view" data-m="grid">Grelha</button>
+    <button type="button" class="${S.artView === "list" ? "on" : ""}" data-act="art-view" data-m="list">Lista</button>
+  </div>`;
+  const canBulk = hasCustomers && !S.ro && S.artView === "list";
+  const visibleSelected = list.filter(a => S.artSel.has(a.id)).length;
+  const allVisibleSelected = list.length > 0 && visibleSelected === list.length;
+  const activeCustomers = customers.filter(c => c.active);
+  const bulkBar = canBulk && S.artSel.size > 0 ? `<div class="card pad bar bib-bulk">
+    <b>${S.artSel.size} ${S.artSel.size === 1 ? "artigo selecionado" : "artigos selecionados"}</b>
+    <select class="in" id="bulk-art-customer" aria-label="Cliente a atribuir">
+      <option value="">Geral (sem cliente)</option>
+      ${activeCustomers.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}
+    </select>
+    <button type="button" class="btn pri sm" data-act="art-bulk-customer">Atribuir cliente</button>
     <span class="grow"></span>
-    <input class="in search" id="q-art" placeholder="Procurar referência, nome ou peça…" value="${esc(S.q)}" data-act="qart">
-    ${cats.length ? `<select class="in" id="f-cat" data-act="fcat"><option value="">Todas as categorias</option>${cats.map(c=>`<option ${S.fCat===c?"selected":""}>${esc(c)}</option>`).join("")}</select>` : ""}
-    ${assets ? `<button class="btn" data-act="import-pasta" title="Escolha a pasta com uma subpasta por referência: cria os artigos, associa o folder.jpg e carrega o Excel LISTA DE CORTE">Importar pasta de referências</button>` : ""}
-    <button class="btn" data-act="placas">Tipos de placa</button>
-    <button class="btn" data-act="regras">Gama operatória automática</button>
-    <button class="btn" data-act="import-artigos">Importar Excel</button>
+    <button type="button" class="btn sm ghost" data-act="art-sel-clear">Limpar seleção</button>
+  </div>` : "";
+  const content = !list.length
+    ? `<div class="card empty"><h3>${arts.length ? "Nenhum artigo encontrado" : "A biblioteca está vazia"}</h3><p>${arts.length ? "Experimente outra pesquisa ou filtro." : "Crie artigos um a um ou importe a listagem em Excel (referência, designação, categoria)."}</p></div>`
+    : S.artView === "list"
+      ? `<div class="card tw"><table class="rt">
+          <thead><tr>
+            ${canBulk ? `<th style="width:36px"><input type="checkbox" data-act="art-sel-all" ${allVisibleSelected ? "checked" : ""} aria-label="Selecionar todos os artigos visíveis"></th>` : ""}
+            <th style="width:64px"></th><th>Referência</th><th>Artigo</th>${hasCustomers ? "<th>Cliente</th>" : ""}<th>Categoria</th><th class="num">Componentes</th><th class="num">Projetos</th>
+          </tr></thead>
+          <tbody>${list.map(a => `<tr class="click" data-go="#artigo-${esc(a.id)}">
+            ${canBulk ? `<td><input type="checkbox" data-act="art-sel" data-id="${esc(a.id)}" ${S.artSel.has(a.id) ? "checked" : ""} aria-label="Selecionar ${esc(a.ref || a.nome)}"></td>` : ""}
+            <td>${miniThumb(a)}</td>
+            <td class="mono"><b>${esc(a.ref || "sem ref.")}</b></td>
+            <td class="${a.nome ? "" : "muted"}">${esc(a.nome || "Designação por preencher")}</td>
+            ${hasCustomers ? `<td><span class="tag">${esc(customerName(a, "Geral"))}</span></td>` : ""}
+            <td class="muted">${esc(a.categoria || "—")}</td>
+            <td class="num">${(a.codigos || []).length}</td>
+            <td class="num">${used[a.id] || 0}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>`
+      : `<div class="grid">${list.map(a => `
+        <div class="card art" data-go="#artigo-${esc(a.id)}" tabindex="0">
+          <div class="thumb">${drawingThumb((a.desenhosGerais||[])[0])}</div>
+          <div class="meta">
+            <span class="ref">${esc(a.ref||"sem ref.")}</span>
+            <span class="nm ${a.nome?"":"muted"}">${esc(a.nome||"Designação por preencher")}</span>
+            <span class="ft">${hasCustomers ? `<span>${esc(customerName(a, "Geral"))}</span>` : ""}<span>${(a.codigos||[]).length} componentes</span><span>${used[a.id]||0} projetos</span>${a.categoria?`<span>${esc(a.categoria)}</span>`:""}</span>
+          </div>
+        </div>`).join("")}</div>`;
+  return `
+  <div class="bar bib-head">
     <button class="btn pri" data-act="novo-artigo">+ Novo artigo</button>
+    <span class="grow"></span>
+    ${toolsMenu}
   </div>
-  ${list.length ? `<div class="grid">${list.map(a => `
-    <div class="card art" data-go="#artigo-${esc(a.id)}" tabindex="0">
-      <div class="thumb">${drawingThumb((a.desenhosGerais||[])[0])}</div>
-      <div class="meta">
-        <span class="ref">${esc(a.ref||"sem ref.")}</span>
-        <span class="nm ${a.nome?"":"muted"}">${esc(a.nome||"Designação por preencher")}</span>
-        <span class="ft"><span>${(a.codigos||[]).length} componentes</span><span>${used[a.id]||0} projetos</span>${a.categoria?`<span>${esc(a.categoria)}</span>`:""}</span>
-      </div>
-    </div>`).join("")}</div>`
-  : `<div class="card empty"><h3>${arts.length ? "Nenhum artigo encontrado" : "A biblioteca está vazia"}</h3><p>${arts.length ? "Experimente outra pesquisa." : "Crie artigos um a um ou importe a listagem em Excel (referência, designação, categoria)."}</p></div>`}`;
+  <div class="bar bib-filters">
+    <input class="in search" id="q-art" placeholder="Procurar referência, nome ou peça…" value="${esc(S.q)}" data-act="qart">
+    ${customerFilter("f-art-customer", S.fArtCustomer, "Geral (sem cliente)")}
+    <select class="in" id="f-art-zone" data-act="f-art-zone" aria-label="Filtrar por zona">
+      <option value="">Todas as zonas</option>
+      <option value="!sem-zona" ${S.fArtZone === "!sem-zona" ? "selected" : ""}>Sem zona</option>
+      ${zoneOptions.map(opt => `<option value="${esc(opt.key)}" ${S.fArtZone === opt.key ? "selected" : ""}>${esc(opt.label)}</option>`).join("")}
+    </select>
+    <select class="in" id="f-cat" data-act="fcat" aria-label="Filtrar por categoria"><option value="">Todas as categorias</option>${cats.map(c=>`<option ${S.fCat===c?"selected":""}>${esc(c)}</option>`).join("")}</select>
+    <span class="muted bib-count">${list.length === arts.length ? `${arts.length} artigos` : `${list.length} de ${arts.length} artigos`}</span>
+    <span class="grow"></span>
+    ${viewSwitch}
+  </div>
+  ${bulkBar}
+  ${content}`;
 }
 
 /* ---------- view: Artigo ---------- */
@@ -718,6 +879,7 @@ function vArtigo(){
       <span class="mono" style="color:var(--accent);font-weight:600">${esc(a.ref||"sem referência")}</span>
       <h1 class="${a.nome?"":"muted"}">${esc(a.nome||"Designação por preencher")}</h1>
       <div class="kv">
+        <span><b>Cliente</b>${esc(customerName(a, "Geral"))}</span>
         ${a.categoria?`<span><b>Categoria</b>${esc(a.categoria)}</span>`:""}
         <span><b>Gama operatória</b>${rotaHtml(rotaOf(a))}</span>
         ${a.dimensoes?`<span><b>Dimensões</b><span class="mono">${esc(a.dimensoes)}</span></span>`:""}
@@ -874,8 +1036,9 @@ function vFabrico(){
   const ativas = all.filter(l => l.estado !== "Expedida");
   const histTabs = `<div class="subtabs" role="tablist"><button class="${!hist?"on":""}" data-act="fhist" data-h="0" role="tab">Em curso<span class="cnt">${todas.length - nHist}</span></button><button class="${hist?"on":""}" data-act="fhist" data-h="1" role="tab">Histórico Fabrico<span class="cnt">${nHist}</span></button></div>`;
   const modeTabs = hist ? "" : `<div class="subtabs" role="group" aria-label="Vista"><button class="${S.fabMode==="loja"?"on":""}" data-act="fmode" data-m="loja">Por projeto</button><button class="${S.fabMode==="setor"?"on":""}" data-act="fmode" data-m="setor">Por setor (picagem)</button></div>`;
+  const mTopTabs = `<div class="mfab-tabs"><div class="subtabs" role="tablist"><button class="${!hist?"on":""}" data-act="fhist" data-h="0" role="tab">Em curso<span class="cnt">${todas.length - nHist}</span></button><button class="${hist?"on":""}" data-act="fhist" data-h="1" role="tab">Histórico<span class="cnt">${nHist}</span></button></div>${hist ? "" : `<div class="subtabs" role="group" aria-label="Vista"><button class="${S.fabMode==="loja"?"on":""}" data-act="fmode" data-m="loja">Por projeto</button><button class="${S.fabMode==="setor"?"on":""}" data-act="fmode" data-m="setor">Por setor</button></div>`}</div>`;
   const titleBar = "";
-  if (!all.length) return titleBar + `<div class="bar">${histTabs}<span class="grow"></span>${modeTabs}</div><div class="card empty"><h3>${hist ? "Ainda não há projetos no histórico" : "Todos os projetos já foram enviados"}</h3><p>${hist ? "Um projeto passa para aqui quando todos os artigos estiverem 100% enviados para o Polo 1." : "Veja-as no Histórico Fabrico."}</p></div>`;
+  if (!all.length) return titleBar + (MOBILE() ? mTopTabs : `<div class="bar">${histTabs}<span class="grow"></span>${modeTabs}</div>`) + `<div class="card empty"><h3>${hist ? "Ainda não há projetos no histórico" : "Todos os projetos já foram enviados"}</h3><p>${hist ? "Um projeto passa para aqui quando todos os artigos estiverem 100% enviados para o Polo 1." : "Veja-as no Histórico Fabrico."}</p></div>`;
   if (S.fabMode === "setor" && !hist){
     const rows = [];
     const pend = {}; SETORES.forEach(x => pend[x.k] = 0);
@@ -886,7 +1049,7 @@ function vFabrico(){
       if (c.need && poleMatches(S.fabPole, locate(l.id, it.uid, S.fabSetor)) && (S.fabDone || c.st !== "done"))
         rows.push({l, it, a:S.artigos[it.artigoId], c, st});
     }
-    if (MOBILE()) return titleBar + histTabs + modeTabs + `
+    if (MOBILE()) return titleBar + mTopTabs + `
     <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
     <div class="chips">${SETORES.map(x=>`<button class="chip ${S.fabSetor===x.k?"on":""}" data-act="fsetor" data-s="${x.k}">${esc(x.t)} <span class="tag">${pend[x.k]}</span></button>`).join("")}</div>
     <div class="mrow"><b style="flex:1">${esc(setorT(S.fabSetor))} · ${rows.filter(r=>r.c.st!=="done").length} por fazer</b><label class="muted" style="font-size:13px"><input type="checkbox" id="f-done" data-act="fdone" ${S.fabDone?"checked":""}> Concluídos</label></div>
@@ -923,7 +1086,7 @@ function vFabrico(){
   const ftab = hist ? "enviados" : S.fabTab === "enviados" ? "enviados" : "fabrico";
   const vis = hist ? itens : itens.filter(x => ftab === "enviados" ? x.env : !x.env);
   const ult = hist ? lojaUltEnvio(l) : "";
-  if (MOBILE()) return titleBar + histTabs + modeTabs + `
+  if (MOBILE()) return titleBar + mTopTabs + `
   <select class="in mfull" id="f-loja" data-act="floja" aria-label="Projeto">${all.map(x=>`<option value="${esc(x.id)}" ${x.id===l.id?"selected":""}>${esc(x.nome)} — ${fmtDate(x.dataEntrega)}</option>`).join("")}</select>
   <div class="mcard">
     <div class="mrow msub"><span>Entrega ${fmtDate(l.dataEntrega)} <span class="due ${d.cls}">· ${d.txt}</span></span><span>${concl}/${itens.length} concluídos</span></div>
@@ -1846,7 +2009,7 @@ function productionOperations(lojas) {
         && poleMatches(S.prodPole, locate(shop.id, item.uid, sector)))
         .map(sector => ({shop, item, ref: article.ref, sector}));
     }));
-  return `<div class="card pad"><div class="bar"><h3>Operações por polo</h3>${poleFilter("prod-pole", S.prodPole)}
+  return `<div class="card pad"><div class="bar prod-ops-head"><h3>Operações por polo</h3>${poleFilter("prod-pole", S.prodPole)}
     <select class="in" data-act="prod-sector" aria-label="Filtrar setor">
       <option value="">Todos os setores</option>${SETORES.map(step =>
         `<option value="${esc(step.k)}" ${S.prodSector === step.k ? "selected" : ""}>${esc(step.t)}</option>`).join("")}
@@ -1881,7 +2044,7 @@ function vProducao(){
       <tbody>${linhas.map(r=>`<tr>${multi?`<td>${esc(r.loja)}</td>`:""}<td class="mono">${artLink(r.artId, r.ref||r.artigo)}</td><td class="num">${fmt(r.artQtd)}</td>${COLS.map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`).join("")}</tbody>
       <tfoot><tr><td colspan="${COLS.length+(multi?3:2)}">${linhas.length} linhas</td><td class="num">${fmt(totPecas)}</td></tr></tfoot></table></div>`;
   return `
-  <div class="bar">
+  <div class="bar prod-head">
     <div class="seg" role="group" aria-label="Modo"><button class="${S.prodMode==="consolidado"?"on":""}" data-act="pmode" data-m="consolidado">Lista de corte (junta)</button><button class="${S.prodMode==="artigo"?"on":""}" data-act="pmode" data-m="artigo">Por artigo</button></div>
     <span class="grow"></span>
     <button class="btn pri" data-act="criar-lista" title="Lista de corte de um projeto inteiro ou de um artigo, multiplicada pelas quantidades, para Excel">＋ Criar lista de corte</button>
@@ -1894,7 +2057,7 @@ function vProducao(){
       && compsOf(S.artigos[i.artigoId] || {}).some(c => c.processo.includes("corte"))))
     .map(l => `<a class="btn" href="${esc(cutListUrl(l.id, S.prodPole))}" aria-label="Exportar lista de corte (CSV) · ${esc(l.nome)}">Exportar lista de corte (CSV) · ${esc(l.nome)}</a>`).join("") : ""}
   <div class="card pad" style="display:flex;flex-direction:column;gap:8px">
-    <div class="bar"><b>Projetos</b><span class="muted">${lojas.length} de ${all.length} selecionados</span><span class="grow"></span><button class="btn sm ghost" data-act="psel-all">Todos os ativos</button><button class="btn sm ghost" data-act="psel-none">Limpar</button></div>
+    <div class="bar prod-projects-head"><b>Projetos</b><span class="muted">${lojas.length} de ${all.length} selecionados</span><span class="grow"></span><button class="btn sm ghost" data-act="psel-all">Todos os ativos</button><button class="btn sm ghost" data-act="psel-none">Limpar</button></div>
     <div class="chips">${all.map(l=>{ const d=dueInfo(l); return `<button class="chip ${S.prodSel.has(l.id)?"on":""}" data-act="psel" data-id="${esc(l.id)}">${esc(l.nome)} <span class="due ${d.cls}">${fmtDate(l.dataEntrega)}</span></button>`; }).join("")}</div>
   </div>
   ${productionOperations(lojas)}
@@ -1913,12 +2076,17 @@ function vProducao(){
 function lojaForm(l = {}){
   const isNew = !l.id || l._novo;
   const types = platform.projectTypes().filter(type => type.active || (!isNew && l.projectTypeId === type.id));
+  const customers = platform.customers().filter(row => row.active || (!isNew && l.customerId === row.id));
   const m = openModal(`<header><h2>${l._novo?"Duplicar projeto":l.id?"Editar projeto":"Novo projeto"}</h2><button class="btn ghost" data-close>✕</button></header>
   <form class="body form" id="f-loja">
     <label class="full">Nome do projeto<input class="in" id="fl-nome" name="nome" required value="${esc(l.nome||"")}" placeholder="Ex.: Lacoste Colombo"></label>
     <label><span id="fl-project-type-label">Tipo de projeto</span><select class="in" name="projectTypeId" aria-labelledby="fl-project-type-label" ${isNew ? "required" : ""}>
       <option value="">${isNew ? "Escolha o tipo" : "Sem tipo"}</option>
       ${types.map(type => `<option value="${esc(type.id)}" ${l.projectTypeId === type.id ? "selected" : ""}>${esc(type.name)}${type.active ? "" : " (arquivado)"}</option>`).join("")}
+    </select></label>
+    <label><span id="fl-customer-label">Cliente</span><select class="in" name="customerId" aria-labelledby="fl-customer-label">
+      <option value="">Sem cliente</option>
+      ${customers.map(row => `<option value="${esc(row.id)}" ${l.customerId === row.id ? "selected" : ""}>${esc(row.name)}${row.active ? "" : " (arquivado)"}</option>`).join("")}
     </select></label>
     <label>Nº encomenda<input class="in mono" id="fl-codigo" name="codigo" value="${esc(l.codigo||"")}"></label>
     <label>Data de entrega<input class="in" id="fl-data" name="dataEntrega" type="date" value="${esc(l.dataEntrega||"")}"></label>
@@ -1945,10 +2113,15 @@ function lojaForm(l = {}){
 }
 function artigoForm(a = {}, dupFrom){
   const cats = [...new Set(Object.values(S.artigos).map(x=>x.categoria).filter(Boolean))].sort();
+  const customers = platform.customers().filter(row => row.active || (a.id && a.customerId === row.id));
   const m = openModal(`<header><h2>${a.id?"Editar artigo":dupFrom?"Duplicar artigo":"Novo artigo"}</h2><button class="btn ghost" data-close>✕</button></header>
   <form class="body form" id="f-art">
     <label>Referência<input class="in mono" id="fa-ref" name="ref" required value="${esc(a.ref||"")}" placeholder="Ex.: LAC-MOB-001"></label>
     <label>Categoria<input class="in" id="fa-cat" name="categoria" list="dl-cat" value="${esc(a.categoria||"")}" placeholder="Ex.: Mesa, Expositor, Balcão"><datalist id="dl-cat">${cats.map(c=>`<option value="${esc(c)}">`).join("")}</datalist></label>
+    <label class="full"><span id="fa-customer-label">Cliente</span><select class="in" name="customerId" aria-labelledby="fa-customer-label">
+      <option value="">Geral (todos os clientes)</option>
+      ${customers.map(row => `<option value="${esc(row.id)}" ${a.customerId === row.id ? "selected" : ""}>${esc(row.name)}${row.active ? "" : " (arquivado)"}</option>`).join("")}
+    </select></label>
     <label class="full">Designação<input class="in" id="fa-nome" name="nome" required value="${esc(a.nome||"")}"></label>
     <label class="full">Dimensões gerais (C × L × A mm)<input class="in mono" id="fa-dim" name="dimensoes" value="${esc(a.dimensoes||"")}" placeholder="1200 × 600 × 900"></label>
     <label class="full">Descrição / notas<textarea class="in" id="fa-desc" name="descricao" rows="3">${esc(a.descricao||"")}</textarea></label>
@@ -1970,17 +2143,132 @@ function artigoForm(a = {}, dupFrom){
     if (!a.id) location.hash = "#artigo-" + art.id; else render(true);
   };
 }
+function zonasModal(lojaId){
+  const source = S.lojas[lojaId]; if (!source) return;
+  let draft = clean(source.zonas || []);
+  let busy = false;
+  const m = openModal(`<header><h2>Zonas · ${esc(source.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
+  <div class="body">
+    <p class="muted" style="margin:0;font-size:12.5px">Separe o projeto por pisos, áreas ou divisões (ex.: Piso 1, Receção, Quarto 101). Pode associar uma zona pai para criar subzonas.</p>
+    <div id="zn-list"></div>
+    <form class="bar" id="zn-add">
+      <input class="in" id="zn-name" maxlength="80" placeholder="Nome da nova zona (ex.: Piso 1)" style="flex:1;min-width:180px">
+      <select class="in" id="zn-parent" aria-label="Zona pai"></select>
+      <button type="submit" class="btn">+ Adicionar zona</button>
+    </form>
+  </div>
+  <footer><span class="muted" id="zn-err" style="color:var(--bad);font-size:12.5px"></span><span style="flex:1"></span><button class="btn" data-close>Cancelar</button><button class="btn pri" id="zn-save">Guardar zonas</button></footer>`, "wide");
+  const draw = () => {
+    const ordered = orderedZones(draft);
+    const items = source.itens || [];
+    putMarkup($("#zn-list", m), ordered.length ? `<div class="card tw"><table class="rt">
+      <thead><tr><th>Zona</th><th>Zona pai</th><th class="num" style="width:90px">Artigos</th><th style="width:90px"></th></tr></thead>
+      <tbody>${ordered.map(z => {
+        const forbidden = zoneDescendants(draft, z.id);
+        const parents = ordered.filter(cand => !forbidden.has(cand.id));
+        const count = items.filter(it => it.zonaId === z.id).length;
+        return `<tr>
+          <td><input class="in" data-zn-name="${esc(z.id)}" maxlength="80" value="${esc(z.nome)}" aria-label="Nome da zona" style="width:100%"></td>
+          <td><select class="in" data-zn-parent="${esc(z.id)}" aria-label="Zona pai de ${esc(z.nome)}"><option value="">Raiz do projeto</option>${parents.map(p => `<option value="${esc(p.id)}" ${z.parentId === p.id ? "selected" : ""}>${esc(p.pathLabel)}</option>`).join("")}</select></td>
+          <td class="num muted">${count}</td>
+          <td><button type="button" class="btn sm danger" data-zn-rm="${esc(z.id)}">Apagar</button></td>
+        </tr>`;
+      }).join("")}</tbody></table></div>`
+      : `<div class="card empty"><h3>Sem zonas definidas</h3><p>Adicione a primeira zona abaixo para organizar os artigos deste projeto.</p></div>`);
+    putMarkup($("#zn-parent", m), `<option value="">Raiz do projeto</option>${ordered.map(z => `<option value="${esc(z.id)}">${esc(z.pathLabel)}</option>`).join("")}`);
+  };
+  draw();
+  $("#zn-list", m).addEventListener("input", e => {
+    const input = e.target.closest("[data-zn-name]");
+    if (!input) return;
+    const row = draft.find(z => z.id === input.dataset.znName);
+    if (row) row.nome = input.value;
+  });
+  $("#zn-list", m).addEventListener("change", e => {
+    const sel = e.target.closest("[data-zn-parent]");
+    if (!sel) return;
+    const row = draft.find(z => z.id === sel.dataset.znParent);
+    if (row) { row.parentId = sel.value; draw(); }
+  });
+  $("#zn-list", m).addEventListener("click", e => {
+    const rm = e.target.closest("[data-zn-rm]");
+    if (!rm) return;
+    const id = rm.dataset.znRm;
+    const target = draft.find(z => z.id === id);
+    const parent = target?.parentId || "";
+    draft = draft.filter(z => z.id !== id).map(z => z.parentId === id ? { ...z, parentId: parent } : z);
+    draw();
+  });
+  $("#zn-add", m).onsubmit = e => {
+    e.preventDefault();
+    const input = $("#zn-name", m);
+    const nome = input.value.trim();
+    if (!nome) return;
+    draft.push({ id: "z-" + rid(), nome, parentId: $("#zn-parent", m).value || "" });
+    input.value = "";
+    $("#zn-err", m).textContent = "";
+    draw();
+    input.focus();
+  };
+  $("#zn-save", m).onclick = async () => {
+    if (busy) return;
+    const cleaned = draft.map(z => ({ id: z.id, nome: String(z.nome || "").trim(), parentId: z.parentId || "" }));
+    if (cleaned.some(z => !z.nome)) {
+      $("#zn-err", m).textContent = "Indique o nome de todas as zonas.";
+      return;
+    }
+    busy = true;
+    $("#zn-save", m).disabled = true;
+    $("#zn-err", m).textContent = "";
+    const validIds = new Set(cleaned.map(z => z.id));
+    const loja = clean(S.lojas[lojaId]);
+    loja.id = lojaId;
+    loja.zonas = cleaned;
+    loja.itens = (loja.itens || []).map(it => it.zonaId && !validIds.has(it.zonaId) ? { ...it, zonaId: "" } : it);
+    try {
+      await saveLoja(loja, true);
+      closeModal();
+      render(true);
+      toast("Zonas guardadas.");
+    } catch (err) {
+      $("#zn-err", m).textContent = err instanceof Error ? err.message : "Não foi possível guardar as zonas.";
+      busy = false;
+      $("#zn-save", m).disabled = false;
+    }
+  };
+}
 function pickerModal(l){
   const sel = {}; let q = "";
+  const hasCustomers = platform.customers().length > 0;
+  let customerMode = hasCustomers && l.customerId ? "__proj" : "";
+  const zonas = orderedZones(l.zonas);
   const m = openModal(`<header><h2>Adicionar artigos a ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
-  <div class="body"><input class="in" id="pk-q" placeholder="Procurar referência ou nome…"><div class="pick" id="pk-list"></div><span class="muted" id="pk-info"></span></div>
+  <div class="body">
+    <div class="bar">
+      <input class="in" id="pk-q" placeholder="Procurar referência ou nome…" style="flex:1;min-width:180px">
+      ${hasCustomers ? `<select class="in" id="pk-cust" aria-label="Filtrar por cliente">
+        ${l.customerId ? `<option value="__proj" selected>${esc(customerName(l))} + Gerais</option>` : ""}
+        <option value="">Todos os clientes</option>
+        <option value="!sem-cliente">Geral (sem cliente)</option>
+        ${platform.customers().map(row => `<option value="${esc(row.id)}">${esc(row.name)}${row.active ? "" : " (arquivado)"}</option>`).join("")}
+      </select>` : ""}
+      ${zonas.length ? `<select class="in" id="pk-zona" aria-label="Zona de destino"><option value="">Sem zona</option>${zonas.map(z => `<option value="${esc(z.id)}" ${S.fLojaZona===z.id?"selected":""}>Zona: ${esc(z.pathLabel)}</option>`).join("")}</select>` : ""}
+    </div>
+    <div class="pick" id="pk-list"></div>
+    <span class="muted" id="pk-info"></span>
+  </div>
   <footer><button class="btn" data-close>Cancelar</button><button class="btn pri" id="pk-ok">Adicionar</button></footer>`, "wide");
   const inStore = new Set((l.itens||[]).map(i=>i.artigoId));
+  const matchesPickerCustomer = a => {
+    if (!customerMode) return true;
+    if (customerMode === "__proj") return !a.customerId || a.customerId === l.customerId;
+    return matchesCustomer(a, customerMode);
+  };
   const draw = () => {
-    const list = sortedArtigos().filter(a => !q || [a.ref,a.nome,a.categoria].join(" ").toLowerCase().includes(q));
-    putMarkup($("#pk-list", m), list.length ? `<table class="rt"><thead><tr><th style="width:36px"></th><th style="width:64px"></th><th>Referência</th><th>Artigo</th><th>Categoria</th><th style="width:100px">Qtd</th></tr></thead><tbody>${list.map(a=>`
+    const list = sortedArtigos().filter(a => matchesPickerCustomer(a) && (!q || [a.ref,a.nome,a.categoria,customerName(a,"")].join(" ").toLowerCase().includes(q)));
+    putMarkup($("#pk-list", m), list.length ? `<table class="rt"><thead><tr><th style="width:36px"></th><th style="width:64px"></th><th>Referência</th><th>Artigo</th>${hasCustomers ? "<th>Cliente</th>" : ""}<th>Categoria</th><th style="width:100px">Qtd</th></tr></thead><tbody>${list.map(a=>`
       <tr><td><input type="checkbox" id="pk-c-${esc(a.id)}" data-id="${esc(a.id)}" ${sel[a.id]?"checked":""} aria-label="Selecionar ${esc(a.ref)}"></td><td>${miniThumb(a)}</td>
-      <td class="mono">${esc(a.ref)}</td><td>${esc(a.nome)} ${inStore.has(a.id)?'<span class="tag">já no projeto</span>':""}</td><td class="muted">${esc(a.categoria||"")}</td>
+      <td class="mono">${esc(a.ref)}</td><td>${esc(a.nome)} ${inStore.has(a.id)?'<span class="tag">já no projeto</span>':""}</td>${hasCustomers ? `<td class="muted">${esc(customerName(a, "Geral"))}</td>` : ""}<td class="muted">${esc(a.categoria||"")}</td>
       <td><input class="in n" style="width:80px" type="number" min="1" id="pk-n-${esc(a.id)}" data-qid="${esc(a.id)}" value="${sel[a.id]||1}" aria-label="Quantidade"></td></tr>`).join("")}</tbody></table>`
       : `<div class="empty">${Object.keys(S.artigos).length?"Nenhum artigo encontrado.":"A biblioteca está vazia. Crie artigos primeiro."}</div>`);
     $("#pk-info", m).textContent = Object.keys(sel).length + " selecionados";
@@ -1988,6 +2276,7 @@ function pickerModal(l){
   };
   draw();
   $("#pk-q", m).oninput = e => { q = e.target.value.toLowerCase(); draw(); };
+  if ($("#pk-cust", m)) $("#pk-cust", m).onchange = e => { customerMode = e.target.value; draw(); };
   $("#pk-list", m).addEventListener("change", e => {
     const t = e.target;
     if (t.dataset.id){ if (t.checked) sel[t.dataset.id] = num($("#pk-n-"+CSS.escape(t.dataset.id), m).value)||1; else delete sel[t.dataset.id]; }
@@ -1996,10 +2285,11 @@ function pickerModal(l){
   });
   $("#pk-ok", m).onclick = () => {
     const ids = Object.keys(sel); if (!ids.length) return toast("Selecione pelo menos um artigo.");
+    const targetZone = $("#pk-zona", m)?.value || "";
     const loja = clean(S.lojas[l.id]); loja.itens = loja.itens || [];
     for (const id of ids){
-      const ex = loja.itens.find(i => i.artigoId === id && !i.dataEntrega);
-      if (ex) ex.qtd = num(ex.qtd) + sel[id]; else loja.itens.push({uid:rid(), artigoId:id, qtd:sel[id], dataEntrega:"", obs:""});
+      const ex = loja.itens.find(i => i.artigoId === id && !i.dataEntrega && (i.zonaId || "") === targetZone);
+      if (ex) ex.qtd = num(ex.qtd) + sel[id]; else loja.itens.push({uid:rid(), artigoId:id, qtd:sel[id], dataEntrega:"", obs:"", zonaId: targetZone});
     }
     loja.id = l.id; saveLoja(loja); closeModal(); render(true); toast(ids.length + " artigo(s) adicionados.");
   };
@@ -2817,6 +3107,7 @@ function viewDrawing(field, i, artId) {
 
 /* ---------- events ---------- */
 listen(document, "click", async e => {
+  if (!e.target.closest(".bib-tools")) document.querySelectorAll(".bib-tools[open]").forEach(el => { el.open = false; });
   if (e.target.closest("[data-vclose]") || e.target.hasAttribute("data-vback")){ putMarkup($("#viewer-root"), ""); return; }
   if (e.target.closest("#viewer-root")) return;
   const t = e.target.closest("[data-act],[data-go],[data-close],[data-close-back]");
@@ -2834,6 +3125,7 @@ listen(document, "click", async e => {
     case "duplicar-loja": { const c = clean(l); c.id = newId("lojas"); c.nome = l.nome + " (cópia)"; c.estado = "Em preparação"; c.criadoEm = new Date().toISOString(); c._novo = true; lojaForm(c); break; }
     case "apagar-loja": if (await confirmBox(`Apagar o projeto <b>${esc(l.nome)}</b> e a sua lista de artigos? Os artigos da biblioteca ficam intactos.`)){ delete S.lojas[l.id]; await removeDoc("lojas/"+l.id); location.hash = "#lojas"; } break;
     case "add-artigos": pickerModal(l); break;
+    case "gerir-zonas": zonasModal(l.id); break;
     case "falta-add": faltaParaLoja(l, [i]); break;
     case "falta-addall": faltaParaLoja(l, (l.emFalta||[]).map((_,k) => k)); break;
     case "falta-rm": { const c = clean(l); c.id = l.id; c.emFalta = (c.emFalta||[]).filter((_,k) => k !== i); saveLoja(c); render(true); break; }
@@ -2861,11 +3153,34 @@ listen(document, "click", async e => {
         location.hash = "#biblioteca";
       } break;
     }
-    case "import-artigos": importArtigos(); break;
-    case "regras": regrasModal(); break;
-    case "placas": placasModal(); break;
+    case "import-artigos": document.querySelectorAll(".bib-tools[open]").forEach(el => { el.open = false; }); importArtigos(); break;
+    case "regras": document.querySelectorAll(".bib-tools[open]").forEach(el => { el.open = false; }); regrasModal(); break;
+    case "placas": document.querySelectorAll(".bib-tools[open]").forEach(el => { el.open = false; }); placasModal(); break;
     case "regras-art": regrasModal(a); break;
+    case "art-view": S.artView = t.dataset.m === "list" ? "list" : "grid"; render(true); break;
+    case "art-sel-clear": S.artSel.clear(); render(true); break;
+    case "art-bulk-customer": {
+      const targetCustomer = $("#bulk-art-customer")?.value || "";
+      const ids = [...S.artSel].filter(id => S.artigos[id]);
+      if (!ids.length) break;
+      t.disabled = true;
+      let ok = 0, failed = 0;
+      for (const id of ids) {
+        const art = clean(S.artigos[id]);
+        art.id = id;
+        art.customerId = targetCustomer;
+        try { await saveArtigo(art, true); S.artSel.delete(id); ok++; }
+        catch { failed++; }
+      }
+      render(true);
+      const label = targetCustomer ? customerName({ customerId: targetCustomer }, "Geral") : "Geral";
+      toast(failed
+        ? `Atribuído a ${ok} artigo(s); ${failed} falha(s).`
+        : `${ok} ${ok === 1 ? "artigo associado" : "artigos associados"} a ${label}.`);
+      break;
+    }
     case "import-pasta": {
+      document.querySelectorAll(".bib-tools[open]").forEach(el => { el.open = false; });
       let input = $("#in-pasta");
       if (!input){ input = document.createElement("input"); input.type = "file"; input.id = "in-pasta"; input.hidden = true; input.multiple = true; input.setAttribute("webkitdirectory", ""); input.setAttribute("directory", ""); input.dataset.act = "pasta"; document.body.appendChild(input); }
       input.click(); break;
@@ -2931,6 +3246,17 @@ listen(document, "change", e => {
   if (roBloq(act)){ roAviso(); render(true); return; }
   const i = +t.dataset.i, f = t.dataset.f;
   if (act === "f-project-type"){ S.fProjectType = t.value; render(true); }
+  else if (act === "f-customer"){ S.fCustomer = t.value; render(true); }
+  else if (act === "f-art-customer"){ S.fArtCustomer = t.value; render(true); }
+  else if (act === "f-art-zone"){ S.fArtZone = t.value; render(true); }
+  else if (act === "art-sel"){ if (t.checked) S.artSel.add(t.dataset.id); else S.artSel.delete(t.dataset.id); render(true); }
+  else if (act === "art-sel-all"){
+    const q = S.q.toLowerCase();
+    const visible = sortedArtigos().filter(a => (!S.fCat || a.categoria === S.fCat) && matchesCustomer(a, S.fArtCustomer) && matchesArtZone(a) && (!q || [a.ref,a.nome,a.categoria,a.descricao,customerName(a,"")].join(" ").toLowerCase().includes(q) || (a.codigos||[]).some(c => [c.peca,c.programa].join(" ").toLowerCase().includes(q))));
+    visible.forEach(a => { if (t.checked) S.artSel.add(a.id); else S.artSel.delete(a.id); });
+    render(true);
+  }
+  else if (act === "f-loja-zona"){ S.fLojaZona = t.value; render(true); }
   else if (act === "floja"){ S.fabLoja = t.value; render(true); }
   else if (act === "fab-pole"){ S.fabPole = t.value; render(true); }
   else if (act === "prod-pole"){ S.prodPole = t.value; render(true); }
@@ -2953,7 +3279,7 @@ listen(document, "change", e => {
   else if (act === "festado"){ S.fEstado = t.value; render(true); }
   else if (act === "fcat"){ S.fCat = t.value; render(true); }
   else if (act === "estado-loja"){ const c = clean(S.lojas[S.id]); c.id = S.id; c.estado = t.value; saveLoja(c); render(true); }
-  else if (act === "item"){ const c = clean(S.lojas[S.id]); c.id = S.id; c.itens[i][f] = f === "qtd" ? num(t.value) : t.value; saveLoja(c); }
+  else if (act === "item"){ const c = clean(S.lojas[S.id]); c.id = S.id; c.itens[i][f] = f === "qtd" ? num(t.value) : t.value; saveLoja(c); if (f === "zonaId") render(true); }
   else if (act === "meta"){ const c = clean(S.artigos[S.id]); c.id = S.id; c[f] = t.value.trim(); saveArtigo(c); }
   else if (act === "grupo"){ const c = clean(S.artigos[S.id]); c.id = S.id; const from = t.dataset.from, to = t.value.trim(); (c.codigos||[]).forEach(r => { if (grupoOf(r) === from) r.grupo = to; }); saveArtigo(c); render(true); }
   else if (act === "cod"){ const c = clean(S.artigos[S.id]); c.id = S.id; c.codigos[i][f] = t.value.trim(); saveArtigo(c); }

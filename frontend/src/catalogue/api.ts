@@ -1,5 +1,5 @@
 import type { RoutingSettings } from '../lacoste/routingRules';
-import type { ProjectTypeSettings } from '../lacoste/platform';
+import type { CustomerSettings, ProjectTypeSettings } from '../lacoste/platform';
 
 const api = '/api/v1';
 
@@ -289,6 +289,15 @@ export const loadRoutingSettings = (signal?: AbortSignal) => readJson<RoutingSet
 export const loadProjectTypes = (signal?: AbortSignal) => readJson<ProjectTypeSettings>('/lacoste/project-types', signal);
 export async function saveProjectTypes(settings: ProjectTypeSettings): Promise<ProjectTypeSettings> {
   return (await mutate('/lacoste/project-types', 'PUT', settings)).json();
+}
+export const loadCustomers = (signal?: AbortSignal) => readJson<CustomerSettings>('/lacoste/customers', signal);
+export async function saveCustomers(settings: CustomerSettings): Promise<CustomerSettings> {
+  return (await mutate('/lacoste/customers', 'PUT', settings)).json();
+}
+export const loadWorkspaceSnapshot = (signal?: AbortSignal) =>
+  readJson<{ collections?: { lojas?: { id: string; data: Record<string, unknown> }[] } }>('/lacoste/snapshot', signal);
+export async function saveWorkspaceProject(id: string, data: Record<string, unknown>): Promise<void> {
+  await mutate('/lacoste/docs/lojas/' + encodeURIComponent(id), 'PUT', data);
 }
 export async function saveRoutingSettings(settings: RoutingSettings): Promise<RoutingSettings> {
   return (await mutate('/routing/settings', 'PUT', settings)).json();

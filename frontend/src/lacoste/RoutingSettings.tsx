@@ -1,3 +1,4 @@
+import { CustomersPanel } from './Customers';
 import { ProjectTypesPanel } from './ProjectTypes';
 import { WorkspacePageFrame } from './WorkspacePages';
 import type { SettingsSection } from './workspaceRoutes';
@@ -32,9 +33,13 @@ export function SettingsPage({ section, refresh }: { section: SettingsSection; r
       <a className="btn" href="#definicoes/tipos-de-projeto" aria-current={section === 'tipos-de-projeto' ? 'page' : undefined}>
         Tipos de projeto
       </a>
+      <a className="btn" href="#definicoes/clientes" aria-current={section === 'clientes' ? 'page' : undefined}>
+        Clientes
+      </a>
     </nav>
     <div hidden={section !== 'gamas-operatorias'}><RoutingSettingsPanel refresh={refresh} /></div>
     <div hidden={section !== 'tipos-de-projeto'}><ProjectTypesPanel refresh={refresh} /></div>
+    <div hidden={section !== 'clientes'}><CustomersPanel refresh={refresh} /></div>
   </WorkspacePageFrame>;
 }
 

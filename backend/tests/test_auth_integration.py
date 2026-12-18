@@ -2002,6 +2002,94 @@ def test_project_type_configuration_and_backup_round_trip(auth_engine: Engine, a
         assert save(settings["types"]).status_code == 200
 
 
+def test_customers_and_project_zones_lifecycle(auth_engine: Engine, auth_settings: Settings) -> None:
+    password = uuid4().hex
+    _seed_user(auth_engine, auth_settings, username="admin.clientes", password=password, is_superadmin=True)
+    _seed_user(auth_engine, auth_settings, username="operador.clientes", password=password)
+    app = create_app(auth_settings)
+    admin, regular = TestClient(app), TestClient(app)
+    assert _invitation_login(admin, "admin.clientes", password).status_code == 200
+    assert _invitation_login(regular, "operador.clientes", password).status_code == 200
+    base = "/api/v1/lacoste"
+    customers_path = base + "/customers"
+    customer_id = str(uuid4())
+    project_id, article_id = uuid4().hex, uuid4().hex
+    project_path = base + "/docs/lojas/" + project_id
+    article_path = base + "/docs/artigos/" + article_id
+
+    initial = admin.get(customers_path).json()
+    assert regular.get(customers_path).status_code == 403
+    assert regular.put(customers_path, headers=_invitation_headers(regular), json=initial).status_code == 403
+
+    def save_customers(rows):
+        current = admin.get(customers_path).json()
+        return admin.put(customers_path, headers=_invitation_headers(admin),
+                         json={"revision": current["revision"], "customers": rows})
+
+    def put(path, data):
+        return admin.put(path, headers=_invitation_headers(admin), json=data)
+
+    try:
+        # Reject unknown customer on project and article.
+        assert put(project_path, {"nome": "Edifício Sintético", "customerId": customer_id}).status_code == 422
+        assert put(article_path, {"ref": f"SYN-{article_id[:8]}", "nome": "Armário", "customerId": customer_id}).status_code == 422
+
+        customer = {"id": customer_id, "name": "Cliente Sintético", "active": True}
+        assert save_customers([customer, *initial["customers"]]).status_code == 200
+        # Duplicate names rejected.
+        assert save_customers([
+            customer, {"id": str(uuid4()), "name": "cliente sintético", "active": True}, *initial["customers"],
+        ]).status_code == 422
+
+        # Save article and project with customer + hierarchical zones.
+        assert put(article_path, {
+            "ref": f"SYN-{article_id[:8]}", "nome": "Secretária Sintética", "customerId": customer_id,
+        }).status_code == 204
+        assert put(project_path, {
+            "nome": "Edifício Sintético",
+            "customerId": customer_id,
+            "zonas": [
+                {"id": "z-piso-1", "nome": "Piso 1", "parentId": ""},
+                {"id": "z-sala-a", "nome": "Sala A", "parentId": "z-piso-1"},
+            ],
+            "itens": [{"uid": "it-1", "artigoId": article_id, "qtd": 3, "zonaId": "z-sala-a"}],
+        }).status_code == 204
+
+        # Reject zone cycles and invalid item zone references.
+        assert put(project_path, {
+            "nome": "Edifício Sintético",
+            "customerId": customer_id,
+            "zonas": [
+                {"id": "z-a", "nome": "Zona A", "parentId": "z-b"},
+                {"id": "z-b", "nome": "Zona B", "parentId": "z-a"},
+            ],
+            "itens": [],
+        }).status_code == 422
+        assert put(project_path, {
+            "nome": "Edifício Sintético",
+            "customerId": customer_id,
+            "zonas": [{"id": "z-piso-1", "nome": "Piso 1"}],
+            "itens": [{"uid": "it-1", "artigoId": article_id, "qtd": 1, "zonaId": "z-inexistente"}],
+        }).status_code == 422
+
+        # Customer in use cannot be deleted, only archived.
+        assert save_customers(initial["customers"]).status_code == 409
+        archived = {**customer, "active": False}
+        assert save_customers([archived, *initial["customers"]]).status_code == 200
+        # Existing project keeps archived customer; snapshot exposes customers.
+        snap = admin.get(base + "/snapshot").json()
+        assert any(row["id"] == customer_id for row in snap["customers"])
+        assert put(project_path, {"nome": "Edifício Editado", "customerId": customer_id, "itens": []}).status_code == 204
+
+        # Backup round-trip preserves customer settings.
+        backup = admin.get(base + "/backup/snapshot").json()
+        assert any(row["id"] == customer_id for row in backup["customer_settings"]["customers"])
+    finally:
+        admin.delete(project_path, headers=_invitation_headers(admin))
+        admin.delete(article_path, headers=_invitation_headers(admin))
+        assert save_customers(initial["customers"]).status_code == 200
+
+
 def test_admin_lifecycle_sessions_history_and_csrf(auth_engine: Engine, auth_settings: Settings) -> None:
     password = uuid4().hex
     root = _seed_user(auth_engine, auth_settings, username="root.lifecycle", password=password, is_superadmin=True)
