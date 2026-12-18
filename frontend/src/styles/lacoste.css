@@ -554,7 +554,6 @@ tbody tr:last-child td{border-bottom:none}
 .admin-confirm p { margin: 1rem 0 1.4rem; overflow-wrap: anywhere; }
 .admin-confirm .bar { justify-content: flex-end; }
 .account-actions { flex-wrap: wrap; }
-.account-retention { display: block; max-width: 36ch; margin-top: .4rem; white-space: normal; color: var(--muted); }
 .access-assignment { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-block: .65rem; border: 1px solid var(--line); }
 .access-controls { margin-top: .75rem; }
 .access-scopes { margin: 0; padding-inline-start: 1rem; }

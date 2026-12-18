@@ -43,7 +43,7 @@ it('confirma o e-mail e apaga apenas o convite expirado', async () => {
   expect(screen.getByText('pending@example.test')).toBeVisible();
 });
 
-it('protege a sessão atual, mostra o motivo de retenção e exige confirmação para alterar contas', async () => {
+it('protege a sessão atual, oculta a eliminação de contas com histórico e exige confirmação para alterar contas', async () => {
   const user = userEvent.setup();
   const accounts = ['atual', 'historico', 'nova'].map(id => ({
     id, username: id, email: id + '@example.test', active: true, display_name: id, is_current: id === 'atual',
@@ -63,9 +63,10 @@ it('protege a sessão atual, mostra o motivo de retenção e exige confirmação
   await screen.findByText('Conta da sessão atual');
   const row = (name: string) => within(screen.getByText(name + '@example.test').closest('tr')!);
   expect(row('atual').queryByRole('button')).not.toBeInTheDocument();
-  expect(row('historico').getByText(/histórico de picagens/)).toBeVisible();
-  expect(row('historico').queryByRole('button', { name: 'Apagar' })).not.toBeInTheDocument();
+  expect(row('historico').queryByText(/Não pode apagar|histórico de picagens/)).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Apagar' })).toHaveLength(1);
   for (const action of ['Desativar', 'Reativar']) {
+    expect(row('historico').queryByRole('button', { name: 'Apagar' })).not.toBeInTheDocument();
     await user.click(row('historico').getByRole('button', { name: action }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: action }));
     expect(changes).toHaveBeenLastCalledWith('/api/v1/admin/users/historico/status', 'PATCH',

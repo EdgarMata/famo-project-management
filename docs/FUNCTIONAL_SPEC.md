@@ -59,7 +59,7 @@ O Superadmin pode criar uma conta diretamente com e-mail normalizado e palavra-p
 
 **FAM-014 — Gestão de contas e convites.** Apenas o Superadmin pode apagar um convite expirado, após confirmação do e-mail. A API volta a verificar o estado sob bloqueio. Um convite aceite, revogado, pendente ou entretanto reenviado não pode ser apagado.
 
-Desativar uma conta impede novos acessos e revoga todas as sessões na mesma transação. Reativar exige novo login e conserva os perfis e o âmbito. O Superadmin não pode alterar a própria conta nem remover o último Superadmin ativo. A eliminação definitiva só é permitida sem atividade ou autoria a preservar. A interface indica o motivo do bloqueio e permite desativar uma conta com histórico. Estas operações exigem CSRF e deixam registo de auditoria.
+Desativar uma conta impede novos acessos e revoga todas as sessões na mesma transação. Reativar exige novo login e conserva os perfis e o âmbito. O Superadmin não pode alterar a própria conta nem remover o último Superadmin ativo. A eliminação definitiva só é permitida sem atividade ou autoria a preservar. Nas contas com histórico, a lista oculta **Apagar** e mantém **Desativar** ou **Reativar**, conforme o estado da conta. Estas operações exigem CSRF e deixam registo de auditoria.
 
 ### FS-011 — Perfis (P)
 

@@ -234,7 +234,7 @@ export function UsersPanel({ users, onSave, onDelete }: {
             {scope.role === 'admin' && ' · Âmbito operacional global'}
           </li>)}</ul> : 'Sem perfis atribuídos'}</td>
           <td>{user.active ? 'Ativo' : 'Inativo'}</td>
-          <td>{user.is_current ? 'Conta da sessão atual' : <>
+          <td>{user.is_current ? 'Conta da sessão atual' :
             <div className="bar account-actions">
               <button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
                 aria-label={`Editar acessos de ${user.email ?? user.username}`}>Editar acessos</button>
@@ -242,13 +242,10 @@ export function UsersPanel({ users, onSave, onDelete }: {
                 onClick={() => setPending({ user, action: user.active ? 'Desativar' : 'Reativar' })}>
                 {user.active ? 'Desativar' : 'Reativar'}
               </button>
-              {!user.deletion_blocked_reason && <button className="btn sm danger" type="button" disabled={busy}
+              {user.deletion_blocked_reason === null && <button className="btn sm danger" type="button" disabled={busy}
                 onClick={() => setPending({ user, action: 'Apagar' })}>Apagar</button>}
             </div>
-            {user.deletion_blocked_reason && <small className="account-retention">
-              Não pode apagar esta conta. {user.deletion_blocked_reason}
-            </small>}
-          </>}</td>
+          }</td>
         </tr>)}</tbody>
       </table>
     </div>
