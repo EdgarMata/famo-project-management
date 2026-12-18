@@ -57,6 +57,10 @@ Fluxo: abrir aplicação → autenticar → resolver permissões e contexto do t
 
 O Superadmin pode criar uma conta diretamente com e-mail normalizado e palavra-passe temporária, sem envio de e-mail. A conta começa como Operador sem âmbito. O primeiro acesso usa o e-mail e exige uma palavra-passe diferente; até à alteração, apenas são permitidos a mudança e o fim de sessão. A API impõe a restrição e roda a sessão após a alteração. As contas anteriores continuam a poder autenticar-se pelo nome de utilizador e mantém-se a aceitação de convites. Um e-mail de conta existente ou de convite pendente impede a criação direta.
 
+**FAM-014 — Gestão de contas e convites.** Apenas o Superadmin pode apagar um convite expirado, após confirmação do e-mail. A API volta a verificar o estado sob bloqueio. Um convite aceite, revogado, pendente ou entretanto reenviado não pode ser apagado.
+
+Desativar uma conta impede novos acessos e revoga todas as sessões na mesma transação. Reativar exige novo login e conserva os perfis e o âmbito. O Superadmin não pode alterar a própria conta nem remover o último Superadmin ativo. A eliminação definitiva só é permitida sem atividade ou autoria a preservar. A interface indica o motivo do bloqueio e permite desativar uma conta com histórico. Estas operações exigem CSRF e deixam registo de auditoria.
+
 ### FS-011 — Perfis (P)
 
 | Ação | Admin. | Gestor | GT | Resp. produção | Operador | Logística | Instalação | Consulta |

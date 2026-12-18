@@ -16,6 +16,8 @@ export type AdminUser = Identity['user'] & {
   active: boolean;
   is_superadmin: boolean;
   assignments: Assignment[];
+  is_current: boolean;
+  deletion_blocked_reason: string | null;
   email?: string | null;
 };
 
@@ -160,10 +162,15 @@ export async function saveProjectPole(project: string, pole: string): Promise<Pr
   return (await mutate('/admin/projects/' + encodeURIComponent(project) + '/pole', 'PUT', { pole })).json();
 }
 export async function saveUserAccess(
-  id: string, access: { active: boolean; assignments: Assignment[] },
+  id: string, access: { assignments: Assignment[] },
 ): Promise<AdminUser> {
   return (await mutate('/admin/users/' + encodeURIComponent(id) + '/access', 'PUT', access)).json();
 }
+export async function setUserActive(id: string, active: boolean): Promise<AdminUser> {
+  return (await mutate(`/admin/users/${encodeURIComponent(id)}/status`, 'PATCH', { active })).json();
+}
+export const deleteUser = (id: string) => mutate('/admin/users/' + encodeURIComponent(id), 'DELETE');
+export const deleteInvitation = (id: string) => mutate('/admin/invitations/' + encodeURIComponent(id), 'DELETE');
 export const listInvitations = (signal: AbortSignal) => readJson<Invitation[]>('/admin/invitations', signal);
 export async function inviteUser(email: string): Promise<Invitation> {
   return (await mutate('/admin/invitations', 'POST', { email })).json();

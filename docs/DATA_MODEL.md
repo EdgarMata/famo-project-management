@@ -363,6 +363,10 @@ Instalação é opcional. A unidade não é considerada instalada apenas por est
 | `configuration_version` | key, version, value, effective_from, changed_by FK |
 | `search_projection` | entity_type, entity_id, searchable_text, scope_metadata, updated_at |
 
+A migração `20261218_0014` implementa em `audit_event` o subconjunto necessário à administração de contas e convites. Guarda o autor com FK restritiva, instante UTC, tipo e UUID da entidade, ação e identificador de correlação. O UUID do alvo sobrevive à sua eliminação. Os eventos não contêm endereços de e-mail, credenciais nem dados de sessão.
+
+A remoção de uma conta verifica o último login, sessões mesmo revogadas, convites aceites, contas criadas, atribuições de polo, alterações de permissões e autoria de eventos administrativos e picagens. A verificação inclui o campo `por` nos documentos operacionais e nos estados anterior e posterior das picagens. Apenas as atribuições de perfis e a designação de Admin operacional são removidas em cascata. Uma mudança de estado feita por outra pessoa não constitui, por si só, atividade do titular.
+
 `entity_type/entity_id` são aceitáveis para auditoria, notificações e pesquisa (referências informativas), não para relações de integridade operacional. Notificações internas por evento, deduplicadas por destinatário. Outbox transacional evita perder evento de notificação após confirmação de trabalho. Pesquisa e dashboard respeitam o mesmo controlo de acessos da API. Não guardar passwords, tokens ou conteúdo sensível desnecessário no audit log.
 
 ### 14.1 Indicadores derivados

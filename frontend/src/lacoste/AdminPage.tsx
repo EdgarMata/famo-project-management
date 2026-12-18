@@ -1,7 +1,8 @@
+import { AdminConfirmation } from './AdminConfirmation';
 import { PermissionsPanel, UsersPanel } from './AccessAdmin';
 import { type FormEvent, useEffect, useState } from 'react';
 
-import { type AdminUser, ApiError, type Invitation, changeInvitation, createAdminUser, inviteUser, listAdminUsers, listInvitations } from '../catalogue/api';
+import { type AdminUser, ApiError, type Invitation, changeInvitation, createAdminUser, deleteInvitation, inviteUser, listAdminUsers, listInvitations } from '../catalogue/api';
 
 import { PreparedSection, WorkspacePageFrame } from './WorkspacePages';
 import type { AdminSection } from './workspaceRoutes';
@@ -34,6 +35,7 @@ export function AdminPage({ section }: { section: AdminSection }) {
 function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<Invitation[]>([]);
+  const [removing, setRemoving] = useState<Invitation>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,7 +59,7 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
 
   async function save(action: () => Promise<Invitation>, onSuccess?: () => void) {
     if (busy) return;
-    setError('');
+    setError(''); setNotice('');
     setBusy(true);
     try {
       const result = await action();
@@ -68,6 +70,17 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
     } finally {
       setBusy(false);
     }
+  }
+
+  async function removeInvitation() {
+    if (!removing || busy) return;
+    setError(''); setNotice(''); setBusy(true);
+    try {
+      await deleteInvitation(removing.id);
+      setInvites(current => current.filter(row => row.id !== removing.id));
+      setNotice('Convite apagado.');
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(false); setRemoving(undefined); }
   }
 
   function create(event: FormEvent<HTMLFormElement>) {
@@ -96,6 +109,10 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {section === 'convites' && <section aria-labelledby="invite-title">
+      {removing && <AdminConfirmation title="Apagar convite expirado?" action="Apagar" busy={busy}
+        onCancel={() => setRemoving(undefined)} onConfirm={() => void removeInvitation()}>
+        O convite para <strong>{removing.email}</strong> será apagado definitivamente. O registo de auditoria será mantido.
+      </AdminConfirmation>}
       <h3 id="invite-title">Convites</h3>
       <form className="bar admin-invite-form" method="post" onSubmit={create}>
         <label>E-mail <input className="in" type="email" name="email" autoComplete="off" maxLength={254} required /></label>
@@ -114,6 +131,8 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
                 onClick={() => void save(() => changeInvitation(invite.id, 'resend'))}>Reenviar</button>}
               {invite.status === 'pending' && <button className="btn sm" type="button" disabled={busy}
                 onClick={() => void save(() => changeInvitation(invite.id, 'revoke'))}>Revogar</button>}
+              {invite.status === 'expired' && <button className="btn sm danger" type="button" disabled={busy}
+                onClick={() => setRemoving(invite)}>Apagar</button>}
             </div></td>
           </tr>)}</tbody>
         </table>
@@ -134,7 +153,11 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
         <div className="bar"><button className="btn pri" disabled={busy}>Criar utilizador</button>
           <button className="btn" type="button" disabled={busy} onClick={() => setCreating(false)}>Cancelar</button></div>
       </form>}
-      <UsersPanel users={users} onSave={user => setUsers(current => current.map(row => row.id === user.id ? user : row))} />
+      <UsersPanel users={users} onSave={user => {
+        setNotice(''); setUsers(current => current.map(row => row.id === user.id ? user : row));
+      }} onDelete={id => {
+        setNotice(''); setUsers(current => current.filter(row => row.id !== id));
+      }} />
     </>)}
     {section === 'permissoes' && <PermissionsPanel />}
   </div>;

@@ -4,14 +4,14 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.modules.identity import access_admin
+from app.modules.identity import access_admin, lifecycle
 from app.modules.identity.permissions import Assignment, assignment_list
 from app.modules.identity.dependencies import get_app_settings, require_csrf, require_superadmin
 from app.modules.identity.invitations import (
@@ -40,24 +40,34 @@ class AdminUserResponse(AuthenticatedUserResponse):
     email: str | None
     created_by: UUID | None
     created_at: datetime
+    is_current: bool
+    deletion_blocked_reason: str | None
 
 
 class DirectUserRequest(InviteRequest):
     password: str = Field(min_length=1, max_length=1024)
 
 
-def describe_user(db: Session, user: UserAccount) -> AdminUserResponse:
+class AccountStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    active: StrictBool
+
+
+def describe_user(db: Session, user: UserAccount, actor: UserAccount) -> AdminUserResponse:
     return AdminUserResponse(
         **AuthenticatedUserResponse.model_validate(user, from_attributes=True).model_dump(),
         is_superadmin=user.is_superadmin, assignments=assignment_list(db, user),
+        is_current=user.id == actor.id,
+        deletion_blocked_reason="Conta da sessão atual." if user.id == actor.id else lifecycle.deletion_reason(db, user),
         email=user.email, created_by=user.created_by, created_at=user.created_at,
     )
 
 
 @router.get("/users", response_model=list[AdminUserResponse])
-def list_users(response: Response, db: Session = Depends(get_db_session)) -> list[AdminUserResponse]:
+def list_users(response: Response, actor: UserAccount = Depends(require_superadmin),
+               db: Session = Depends(get_db_session)) -> list[AdminUserResponse]:
     response.headers["Cache-Control"] = "private, no-store"
-    return [describe_user(db, user) for user in db.scalars(select(UserAccount).order_by(UserAccount.username))]
+    return [describe_user(db, user, actor) for user in db.scalars(select(UserAccount).order_by(UserAccount.username))]
 
 
 @router.post("/users", status_code=201, response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])
@@ -84,7 +94,7 @@ def create_direct_user(
     user.must_change_password = True
     db.add(RoleAssignment(user_id=user.id, role="operator"))
     db.commit()
-    return describe_user(db, user)
+    return describe_user(db, user, actor)
 
 
 @router.get("/permissions")
@@ -114,11 +124,29 @@ def save_pole(project: str, payload: access_admin.PoleUpdate, response: Response
 
 
 @router.put("/users/{user_id}/access", response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])
-def save_user_access(user_id: UUID, payload: access_admin.UserAccessUpdate, response: Response,
+def save_user_access(user_id: UUID, payload: access_admin.UserAccessUpdate, request: Request, response: Response,
                      actor: UserAccount = Depends(require_superadmin),
                      db: Session = Depends(get_db_session)) -> AdminUserResponse:
     response.headers["Cache-Control"] = "private, no-store"
-    return describe_user(db, access_admin.update_user_access(db, actor, user_id, payload))
+    target = access_admin.update_user_access(db, actor, user_id, payload, request.state.correlation_id)
+    return describe_user(db, target, actor)
+
+
+@router.patch("/users/{user_id}/status", response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])
+def change_status(user_id: UUID, payload: AccountStatus, request: Request, response: Response,
+                  actor: UserAccount = Depends(require_superadmin), db: Session = Depends(get_db_session)) -> AdminUserResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    target = lifecycle.lock_target(db, actor, user_id)
+    lifecycle.set_active(db, actor, target, payload.active, request.state.correlation_id)
+    db.commit()
+    return describe_user(db, target, actor)
+
+
+@router.delete("/users/{user_id}", status_code=204, dependencies=[Depends(require_csrf)])
+def delete_user(user_id: UUID, request: Request, actor: UserAccount = Depends(require_superadmin),
+                db: Session = Depends(get_db_session)) -> Response:
+    lifecycle.delete_user(db, actor, user_id, request.state.correlation_id)
+    return Response(status_code=204)
 
 
 @router.get("/invitations", response_model=list[InvitationResponse])
@@ -163,3 +191,17 @@ def revoke_invitation(
     invite.revoked_at = invite.revoked_at or datetime.now(UTC)
     db.commit()
     return describe_invitation(invite)
+
+
+@router.delete("/invitations/{invite_id}", status_code=204, dependencies=[Depends(require_csrf)])
+def delete_invitation(invite_id: UUID, request: Request, actor: UserAccount = Depends(require_superadmin),
+                      db: Session = Depends(get_db_session)) -> Response:
+    lifecycle.confirm_admin(db, actor)
+    invite = lock_invitation(db, invite_id)
+    if describe_invitation(invite).status != "expired":
+        raise AppError(status_code=409, code="invitation_not_expired",
+                       message="Só é possível apagar convites expirados. Atualize a lista.")
+    lifecycle.audit(db, actor, invite, "delete_expired", request.state.correlation_id)
+    db.delete(invite)
+    db.commit()
+    return Response(status_code=204)
