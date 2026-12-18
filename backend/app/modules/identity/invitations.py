@@ -7,17 +7,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.modules.identity.dependencies import require_csrf
+from app.modules.identity.dependencies import reject_restricted_session, require_csrf
 from app.modules.identity.invitation_mail import send_invitation
 from app.modules.identity.permissions import RoleAssignment
-from app.modules.identity.models import UserInvitation
+from app.modules.identity.models import UserAccount, UserInvitation
 from app.modules.identity.security import digest_opaque_token, generate_opaque_token
 from app.modules.identity.service import DuplicateUsernameError, create_user
 
@@ -64,6 +64,15 @@ class InvitationResponse(BaseModel):
 
 class AcceptedInvitationResponse(BaseModel):
     username: str
+
+
+def lock_email(db: Session, email: str) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email, 160014))"), {"email": email})
+
+
+def reject_registered_email(db: Session, email: str) -> None:
+    if db.scalar(select(UserAccount.id).where(UserAccount.email == email)) is not None:
+        raise AppError(status_code=409, code="email_taken", message="Já existe uma conta para este e-mail.")
 
 
 def describe_invitation(invite: UserInvitation) -> InvitationResponse:
@@ -118,7 +127,7 @@ def issue_invitation(db: Session, invite: UserInvitation, settings: Settings) ->
     return describe_invitation(invite)
 
 
-@router.post("/accept", response_model=AcceptedInvitationResponse, dependencies=[Depends(require_csrf)])
+@router.post("/accept", response_model=AcceptedInvitationResponse, dependencies=[Depends(require_csrf), Depends(reject_restricted_session)])
 def accept_invitation(
     payload: AcceptInvitation, request: Request, response: Response,
     db: Session = Depends(get_db_session),
@@ -132,6 +141,8 @@ def accept_invitation(
             status_code=410, code="invitation_unavailable",
             message="Este convite é inválido, expirou ou já foi utilizado.",
         )
+    lock_email(db, invite.email)
+    reject_registered_email(db, invite.email)
     if payload.password != payload.password_confirmation:
         raise AppError(status_code=422, code="password_confirmation", message="As palavras-passe não coincidem.")
     try:
@@ -146,6 +157,7 @@ def accept_invitation(
     except ValueError as exc:
         raise AppError(status_code=422, code="invalid_account", message=str(exc)) from exc
 
+    user.email = invite.email
     db.add(RoleAssignment(user_id=user.id, role="operator"))
     invite.accepted_at = datetime.now(UTC)
     invite.accepted_user_id = user.id

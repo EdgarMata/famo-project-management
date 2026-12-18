@@ -83,7 +83,28 @@ def get_current_user(
     auth_session: AuthSession = Depends(get_current_session),
 ) -> UserAccount:
     """Reusable dependency returning the authenticated active UserAccount for protected endpoints."""
+    if auth_session.user.must_change_password:
+        raise AppError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="password_change_required",
+            message="É necessário definir uma nova palavra-passe.",
+        )
     return auth_session.user
+
+
+def reject_restricted_session(
+    request: Request,
+    db: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    raw_token = request.cookies.get(settings.session_cookie_name)
+    if raw_token:
+        auth_session, _ = resolve_active_session(db, raw_token=raw_token, settings=settings)
+        if auth_session is not None and auth_session.user.must_change_password:
+            raise AppError(
+                status_code=403, code="password_change_required",
+                message="É necessário definir uma nova palavra-passe.",
+            )
 
 
 def require_superadmin(user: UserAccount = Depends(get_current_user)) -> UserAccount:

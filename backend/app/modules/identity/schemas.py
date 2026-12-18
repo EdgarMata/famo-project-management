@@ -11,7 +11,7 @@ class LoginRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    username: str = Field(min_length=1, max_length=128)
+    username: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=1024)
 
 
@@ -41,8 +41,15 @@ class AuthMeResponse(BaseModel):
     is_superadmin: bool
     access_pending: bool
     profile_actions: list[str]
+    must_change_password: bool
     user: AuthenticatedUserResponse
     session: SessionInfoResponse
+
+
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=1024)
+    password_confirmation: str = Field(min_length=1, max_length=1024)
 
 
 class LogoutResponse(BaseModel):

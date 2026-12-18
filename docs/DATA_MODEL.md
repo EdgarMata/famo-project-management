@@ -68,7 +68,7 @@ Diagrama simplificado: as relações completas e restrições constam das secç�
 
 | Entidade | Campos principais e relações |
 |---|---|
-| `user_account` | username UQ, password_hash, display_name, active, last_login_at? |
+| `user_account` | username UQ, email? UQ, password_hash, display_name, active, must_change_password, created_by? FK → user_account, created_at, last_login_at? |
 | `role` | code UQ, name, active |
 | `permission` | code UQ, description |
 | `user_role` | user_id FK, role_id FK; PK composta |
@@ -83,6 +83,8 @@ Diagrama simplificado: as relações completas e restrições constam das secç�
 | `auth_session` | user_id FK, terminal_id? FK, token_digest, expires_at, revoked_at? |
 
 Polo 1 (metais) e Polo 2 (madeiras) são registos iniciais, não constantes espalhadas no código. A montagem pode ocorrer em ambos. O terminal identifica o contexto, nunca substitui a identificação individual. A estação e o departamento devem pertencer ao mesmo polo. Não armazenar palavras-passe em texto simples. O mecanismo de hash, sessões e política de acesso será definido na arquitetura.
+
+Nas contas de criação direta, `created_by` identifica o Superadmin e `created_at` regista a data da criação; `must_change_password` mantém a restrição até à atualização atómica do hash e rotação das sessões. O e-mail é normalizado e único quando disponível; contas anteriores sem e-mail permanecem válidas.
 
 ## 5. Projetos e estrutura de entrega (FS-020)
 

@@ -194,7 +194,7 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
       <table>
         <thead><tr><th>Utilizador</th><th>Nome</th><th>Perfis e âmbito</th><th>Estado</th><th>Ações</th></tr></thead>
         <tbody>{users.map(user => <tr key={user.id}>
-          <td>{user.username}</td><td>{user.display_name}</td>
+          <td>{user.email ?? user.username}</td><td>{user.display_name}</td>
           <td>{user.assignments?.length ? <ul className="access-scopes">{user.assignments.map((scope, index) => <li key={index}>
             {roles[scope.role]}{scope.project && ` · ${options?.projects.find(item => item.id === scope.project)?.name ?? scope.project}`}
             {scope.pole && ` · ${scope.pole}`}{scope.sector && ` · ${options?.sectors[scope.sector] ?? scope.sector}`}
@@ -203,14 +203,14 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
           </li>)}</ul> : 'Sem perfis atribuídos'}</td>
           <td>{user.active ? 'Ativo' : 'Inativo'}</td>
           <td><button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
-            aria-label={`Editar acessos de ${user.username}`}>Editar acessos</button></td>
+            aria-label={`Editar acessos de ${user.email ?? user.username}`}>Editar acessos</button></td>
         </tr>)}</tbody>
       </table>
     </div>
     <form className="access-editor" aria-label="Polos dos projetos" onSubmit={savePole}>
       <h3>Polos dos projetos</h3>
       <p className="muted">Associe um polo a cada projeto do piloto antes de atribuir acesso à produção.</p>
-      <div className="bar">
+      <div className="bar access-pole-fields">
         <label>Projeto<select className="in" aria-label="Projeto" value={project} required onChange={event => {
           const value = event.currentTarget.value;
           setProject(value); setPole(options?.projects.find(item => item.id === value)?.pole ?? '');
