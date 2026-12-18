@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from email.message import EmailMessage
 from smtplib import SMTPException
 from threading import Barrier, Event
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import Depends
 from fastapi.testclient import TestClient
@@ -30,7 +30,7 @@ from app.db.session import create_session_factory, transactional_session
 from app.main import create_app
 from app.modules.identity.csrf import CSRF_HEADER_NAME
 from app.modules.identity.dependencies import get_current_user
-from app.modules.identity.models import AuthSession, UserAccount, UserInvitation
+from app.modules.identity.models import AuditEvent, AuthSession, UserAccount, UserInvitation
 from app.modules.identity.permissions import PermissionChange, ProjectPole, RolePermission
 from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.pilot import MarkEvent
@@ -108,6 +108,7 @@ def auth_engine(auth_settings: Settings) -> Iterator[Engine]:
             conn.execute(delete(OperationPole))
             conn.execute(delete(MarkEvent))
             conn.execute(delete(PermissionChange))
+            conn.execute(delete(AuditEvent))
             conn.execute(delete(AuthSession))
             conn.execute(delete(UserInvitation))
             conn.execute(delete(UserAccount).where(UserAccount.created_by.is_not(None)))
@@ -1325,6 +1326,10 @@ def test_invitation_admin_delivery_and_normal_account(
     assert invited.post(accept, headers=headers, json=payload).json() == {"username": "novo.convite"}
     assert invited.post(accept, headers=headers, json=payload).status_code == 410
     assert admin.get(base).json()[0]["status"] == "accepted"
+    assert admin.delete(f"{base}/{result['id']}", headers=_invitation_headers(admin)).status_code == 409
+    accepted = next(row for row in admin.get("/api/v1/admin/users").json() if row["username"] == "novo.convite")
+    assert "convite" in accepted["deletion_blocked_reason"]
+    assert admin.delete(f"/api/v1/admin/users/{accepted['id']}", headers=_invitation_headers(admin)).status_code == 409
     for action in ("revoke", "resend"):
         assert admin.post(f"{base}/{result['id']}/{action}", headers=_invitation_headers(admin)).status_code == 409
     assert _invitation_login(admin, "admin.convite", admin_password).json()["is_superadmin"] is True
@@ -1857,11 +1862,13 @@ def test_pilot_concurrent_admin_removal_keeps_one_active_superadmin(
         client = clients[index]
         headers = _invitation_headers(client)
         start.wait(timeout=10)
-        return client.put(f"/api/v1/admin/users/{accounts[index].id}/access", headers=headers,
+        return client.put(f"/api/v1/admin/users/{accounts[1 - index].id}/access", headers=headers,
                           json={"active": False, "assignments": []}).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert sorted(pool.map(deactivate, range(2))) == [200, 409]
+        # Each actor targets the other. The loser is either already logged out or fails the locked role check.
+        success, denied = sorted(pool.map(deactivate, range(2)))
+        assert success == 200 and denied in (401, 403)
     with create_session_factory(auth_engine)() as db:
         assert len(list(db.scalars(select(UserAccount).where(UserAccount.active, UserAccount.is_superadmin)))) == 1
 
@@ -1993,3 +2000,131 @@ def test_project_type_configuration_and_backup_round_trip(auth_engine: Engine, a
         for path in (project, old):
             admin.delete(path, headers=_invitation_headers(admin))
         assert save(settings["types"]).status_code == 200
+
+
+def test_admin_lifecycle_sessions_history_and_csrf(auth_engine: Engine, auth_settings: Settings) -> None:
+    password = uuid4().hex
+    root = _seed_user(auth_engine, auth_settings, username="root.lifecycle", password=password, is_superadmin=True)
+    operational = _seed_user(auth_engine, auth_settings, username="admin.lifecycle", password=password)
+    worker = _seed_user(auth_engine, auth_settings, username="worker.lifecycle", password=password)
+    app = create_app(auth_settings)
+    owner, admin, first, second = (TestClient(app) for _ in range(4))
+    for client, user in ((owner, root), (admin, operational), (first, worker), (second, worker)):
+        assert _invitation_login(client, user.username, password).status_code == 200
+    base = "/api/v1/admin/users"
+    url = f"{base}/{worker.id}"
+    headers = _invitation_headers(owner)
+    assert owner.put(f"{base}/{operational.id}/access", headers=headers,
+                     json={"assignments": [{"role": "admin"}]}).status_code == 200
+    assert admin.get("/api/v1/auth/me").json()["can_write_articles"]
+    for method, path, body in (
+        ("DELETE", url, None), ("PATCH", url + "/status", {"active": False}),
+        ("PATCH", url + "/status", {"active": True}), ("DELETE", f"/api/v1/admin/invitations/{uuid4()}", None),
+    ):
+        assert owner.request(method, path, json=body).status_code == 403
+        assert admin.request(method, path, json=body, headers=_invitation_headers(admin)).status_code == 403
+    own = f"{base}/{root.id}"
+    assert owner.delete(own, headers=headers).json()["error"]["code"] == "last_superadmin"
+    _seed_user(auth_engine, auth_settings, username="second.root", is_superadmin=True)
+    assert owner.delete(own, headers=headers).json()["error"]["code"] == "own_account"
+    assert owner.patch(own + "/status", headers=headers, json={"active": False}).status_code == 409
+    assert owner.put(own + "/access", headers=headers, json={"active": False, "assignments": []}).status_code == 409
+    assert owner.patch(url + "/status", headers=headers, json={"active": False}).json()["active"] is False
+    assert _invitation_login(TestClient(app), worker.username, password).status_code == 401
+    assert first.get("/api/v1/auth/me").status_code == 401
+    assert owner.patch(url + "/status", headers=headers, json={"active": True}).json()["active"] is True
+    assert second.get("/api/v1/auth/me").status_code == 401
+    assert _invitation_login(first, worker.username, password).status_code == 200
+    assert owner.delete(url, headers=headers).status_code == 409
+    for active in (False, True):
+        assert owner.put(url + "/access", headers=headers,
+                         json={"active": active, "assignments": []}).status_code == 200
+    assert first.get("/api/v1/auth/me").status_code == 401
+    with create_session_factory(auth_engine)() as db:
+        assert all(session.revoked_at for session in db.scalars(select(AuthSession).where(AuthSession.user_id == worker.id)))
+        events = db.scalars(select(AuditEvent).where(AuditEvent.entity_id == worker.id).order_by(AuditEvent.occurred_at)).all()
+        assert [event.action for event in events] == ["deactivate", "reactivate"] * 2
+        assert all(event.actor_id == root.id for event in events)
+
+
+def test_delete_unused_account_and_preserve_authorship(auth_engine: Engine, auth_settings: Settings) -> None:
+    password = uuid4().hex
+    root = _seed_user(auth_engine, auth_settings, username="root.delete", password=password, is_superadmin=True)
+    owner = TestClient(create_app(auth_settings))
+    assert _invitation_login(owner, root.username, password).status_code == 200
+    headers = _invitation_headers(owner)
+    base = "/api/v1/admin/users"
+    created = owner.post(base, headers=headers, json={"email": "unused@example.test", "password": uuid4().hex})
+    assert created.status_code == 201 and created.json()["deletion_blocked_reason"] is None
+    target = UUID(created.json()["id"])
+    deleted = owner.delete(f"{base}/{target}", headers=headers)
+    assert deleted.status_code == 204
+    assert owner.delete(f"{base}/{target}", headers=headers).status_code == 404
+    with create_session_factory(auth_engine)() as db:
+        assert db.get(UserAccount, target) is None
+        event = db.scalars(select(AuditEvent).where(AuditEvent.entity_id == target)).one()
+        assert event.actor_id == root.id and event.action == "delete"
+        assert event.correlation_id == deleted.headers["X-Correlation-ID"]
+    marker, auditor, author, supervisor, actor, creator = [
+        _seed_user(auth_engine, auth_settings, username=name)
+        for name in ("marks.test", "audit.test", "author.test", "poles.test", "events.test", "creator.test")
+    ]
+    key = "test-history-" + uuid4().hex
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        db.add(OperationPole(project=key, item="one", sector="corte", pole="polo-2", assigned_by=supervisor.id))
+        db.add(AuditEvent(actor_id=actor.id, entity_type="user_invitation", entity_id=uuid4(),
+                          action="delete_expired", correlation_id="test"))
+        db.get(UserAccount, marker.id).created_by = creator.id
+        db.add(MarkEvent(mark_id=key, actor_id=marker.id, action="record", reason="", previous={}, result={}))
+        db.add(PermissionChange(role="operator", action="marks.record", allowed=True, changed_by=auditor.id))
+        db.add(OperationalRecord(collection="picagens", id=key, data={"comps": {"one": {"por": str(author.id)}}}))
+    try:
+        listed = {row["id"]: row for row in owner.get(base).json()}
+        assert listed[str(root.id)]["is_current"]
+        for user, reason in (
+            (marker, "picagens"), (auditor, "permissões"), (author, "produção"),
+            (supervisor, "polos"), (actor, "auditadas"), (creator, "outras contas"),
+        ):
+            assert reason in listed[str(user.id)]["deletion_blocked_reason"]
+            refused = owner.delete(f"{base}/{user.id}", headers=headers)
+            assert refused.status_code == 409 and reason in refused.json()["error"]["message"]
+            assert owner.patch(f"{base}/{user.id}/status", headers=headers, json={"active": False}).status_code == 200
+    finally:
+        with auth_engine.begin() as conn:
+            conn.execute(delete(OperationalRecord).where(OperationalRecord.id == key))
+
+
+def test_delete_only_currently_expired_invitation(
+    auth_engine: Engine, auth_settings: Settings, invitation_mailbox: list[EmailMessage],
+) -> None:
+    password = uuid4().hex
+    root = _seed_user(auth_engine, auth_settings, username="root.expired", password=password, is_superadmin=True)
+    client = TestClient(create_app(auth_settings.model_copy(update={"invite_mail_mode": "capture"})))
+    assert _invitation_login(client, root.username, password).status_code == 200
+    headers = _invitation_headers(client)
+    base = "/api/v1/admin/invitations"
+    item = client.post(base, headers=headers, json={"email": "expired@example.test"}).json()
+    url = base + "/" + item["id"]
+
+    def expire():
+        with transactional_session(create_session_factory(auth_engine)) as db:
+            invitation = db.get(UserInvitation, UUID(item["id"]))
+            invitation.issued_at = datetime.now(UTC) - timedelta(days=2)
+            invitation.expires_at = datetime.now(UTC) - timedelta(days=1)
+
+    assert client.delete(url, headers=headers).status_code == 409
+    expire()
+    assert client.get(base).json()[0]["status"] == "expired"
+    assert client.post(url + "/resend", headers=headers).json()["status"] == "pending"
+    assert client.delete(url, headers=headers).status_code == 409
+    assert client.post(url + "/revoke", headers=headers).json()["status"] == "revoked"
+    expire()
+    assert client.delete(url, headers=headers).status_code == 409
+    assert client.post(url + "/resend", headers=headers).status_code == 200
+    expire()
+    assert client.delete(url, headers=headers).status_code == 204
+    assert client.get(base).json() == []
+    with create_session_factory(auth_engine)() as db:
+        event = db.scalars(select(AuditEvent)).one()
+        assert event.entity_type == "user_invitation" and str(event.entity_id) == item["id"]
+        assert event.actor_id == root.id and event.action == "delete_expired"

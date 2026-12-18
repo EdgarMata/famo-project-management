@@ -3,14 +3,15 @@
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.modules.identity.lifecycle import confirm_admin, lock_target, set_active
 from app.modules.identity.models import UserAccount
 from app.modules.identity.permissions import (
     ACTIONS, ADMIN_ACTIONS, GLOBAL_ROLES, ROLES, Assignment, OperationalAdmin, PermissionChange, ProjectPole, Role,
-    RoleAssignment, RolePermission, editable_permission, forbidden, lock_access_changes, valid_pole,
+    RoleAssignment, RolePermission, editable_permission, forbidden, valid_pole,
 )
 from app.modules.lacoste.contract import check_id
 from app.modules.lacoste.models import OperationalRecord
@@ -32,7 +33,7 @@ class MatrixUpdate(BaseModel):
 
 class UserAccessUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    active: bool
+    active: bool | None = None
     assignments: list[Assignment] = Field(max_length=200)
 
 
@@ -65,12 +66,6 @@ def matrix(db: Session) -> dict:
             } for key, area, label, _, state in ACTIONS
         ],
     }
-
-
-def confirm_admin(db: Session, actor: UserAccount) -> None:
-    lock_access_changes(db)
-    if not db.scalar(select(UserAccount.is_superadmin & UserAccount.active).where(UserAccount.id == actor.id)):
-        raise forbidden()
 
 
 def update_matrix(db: Session, actor: UserAccount, payload: MatrixUpdate) -> dict:
@@ -128,11 +123,9 @@ def update_project_pole(db: Session, actor: UserAccount, project: str, payload: 
     return projects(db)
 
 
-def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: UserAccessUpdate) -> UserAccount:
-    confirm_admin(db, actor)
-    target = db.get(UserAccount, user_id, populate_existing=True)
-    if target is None:
-        raise AppError(status_code=404, code="user_not_found", message="Utilizador não encontrado.")
+def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: UserAccessUpdate,
+                       correlation_id: str) -> UserAccount:
+    target = lock_target(db, actor, user_id)
     keys = set()
     sectors = Routing(db).operations
     for scope in payload.assignments:
@@ -150,15 +143,9 @@ def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: 
         if not valid or key in keys:
             raise AppError(status_code=422, code="invalid_scope", message="Atribuição repetida ou âmbito inválido para o perfil.")
         keys.add(key)
-    new_superadmin = ("superadmin", "", "", "") in keys
-    if target.active and target.is_superadmin and not (new_superadmin and payload.active):
-        others = db.scalar(select(func.count()).select_from(UserAccount).where(
-            UserAccount.id != user_id, UserAccount.active.is_(True), UserAccount.is_superadmin.is_(True),
-        ))
-        if not others:
-            raise AppError(status_code=409, code="last_superadmin", message="Tem de permanecer pelo menos um superadmin ativo.")
-    target.active = payload.active
-    target.is_superadmin = new_superadmin
+    if payload.active is not None:
+        set_active(db, actor, target, payload.active, correlation_id)
+    target.is_superadmin = ("superadmin", "", "", "") in keys
     operational_admin = db.get(OperationalAdmin, user_id)
     if ("admin", "", "", "") in keys:
         if operational_admin is None:

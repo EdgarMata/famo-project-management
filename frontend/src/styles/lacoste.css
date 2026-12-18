@@ -539,7 +539,7 @@ tbody tr:last-child td{border-bottom:none}
 .permissions-matrix tbody th:first-child { white-space: normal; }
 .permissions-matrix small { display: block; font-size: .73rem; font-weight: 400; color: var(--muted); }
 .workspace-page .permission-check { margin: 0; display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; cursor: pointer; }
-.permission-check input, .access-active input { width: 18px; height: 18px; accent-color: var(--accent); }
+.permission-check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .permission-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .access-editor { margin-block: 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: .6rem; }
 .workspace-page .access-editor label { display: inline-grid; gap: .3rem; max-width: 100%; margin: 0; }
@@ -549,7 +549,11 @@ tbody tr:last-child td{border-bottom:none}
 .admin-create-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; max-width: 42rem; }
 .admin-create-fields input { width: 100%; }
 .access-pole-fields { align-items: end; margin-top: .75rem; }
-.workspace-page .access-editor .access-active { display: inline-flex; align-items: center; min-height: 44px; }
+.admin-confirm { width: min(28rem, calc(100% - 2rem)); margin: auto; padding: 1.4rem; color: var(--ink); background: var(--surface); }
+.admin-confirm::backdrop { background: rgb(0 0 0 / 48%); }
+.admin-confirm p { margin: 1rem 0 1.4rem; overflow-wrap: anywhere; }
+.admin-confirm .bar { justify-content: flex-end; }
+.account-actions { flex-wrap: wrap; }
 .access-assignment { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-block: .65rem; border: 1px solid var(--line); }
 .access-controls { margin-top: .75rem; }
 .access-scopes { margin: 0; padding-inline-start: 1rem; }

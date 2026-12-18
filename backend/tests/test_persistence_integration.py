@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261218_0013" in current_head
+    assert "20261218_0014" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -215,12 +215,12 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
                 text(
                     "SELECT tablename FROM pg_tables "
                     "WHERE schemaname = 'public' AND ((tablename LIKE 'pilot_%' OR tablename LIKE 'operation_%') "
-                    "OR tablename IN ('user_account', 'auth_session', 'user_invitation'))"
+                    "OR tablename IN ('user_account', 'auth_session', 'user_invitation', 'audit_event'))"
                 )
             ).all()
         }
     assert tables == {
-        "user_account", "auth_session", "user_invitation", "pilot_role_assignment",
+        "user_account", "auth_session", "user_invitation", "audit_event", "pilot_role_assignment",
         "pilot_project_pole", "pilot_role_permission", "pilot_permission_change", "pilot_mark_event",
         "operation_routing", "operation_pole", "pilot_operational_admin",
     }
@@ -233,7 +233,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
             text(
                 "SELECT tablename FROM pg_tables "
                 "WHERE schemaname = 'public' AND ((tablename LIKE 'pilot_%' OR tablename LIKE 'operation_%') "
-                    "OR tablename IN ('user_account', 'auth_session', 'user_invitation'))"
+                    "OR tablename IN ('user_account', 'auth_session', 'user_invitation', 'audit_event'))"
             )
         ).all()
     assert remaining == []
@@ -315,6 +315,8 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
         assert invitations_before[0] == 2
     run_alembic("upgrade", "20261218_0013")
     assert "20261218_0013" in run_alembic("current")
+    run_alembic("upgrade", "head")
+    assert "20261218_0014" in run_alembic("current")
     with pg_engine.connect() as conn:
         assert conn.execute(text(
             "SELECT count(*) FROM user_account WHERE NOT must_change_password AND created_by IS NULL"

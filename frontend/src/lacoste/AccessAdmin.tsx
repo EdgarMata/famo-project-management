@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 
 import {
   type AdminUser, type Assignment, type Matrix, type ProjectOptions, type Role,
-  loadMatrix, loadProjectOptions, saveMatrix, saveProjectPole, saveUserAccess,
+  deleteUser, setUserActive, loadMatrix, loadProjectOptions, saveMatrix, saveProjectPole, saveUserAccess,
 } from '../catalogue/api';
+import { AdminConfirmation } from './AdminConfirmation';
 
 const roles: Record<Role, string> = {
   superadmin: 'Superadmin', admin: 'Admin', technical: 'Gabinete Técnico',
@@ -99,11 +100,17 @@ export function PermissionsPanel() {
   </form>;
 }
 
-export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (user: AdminUser) => void }) {
+type AccountAction = 'Desativar' | 'Reativar' | 'Apagar';
+
+export function UsersPanel({ users, onSave, onDelete }: {
+  users: AdminUser[];
+  onSave: (user: AdminUser) => void;
+  onDelete: (id: string) => void;
+}) {
   const [options, setOptions] = useState<ProjectOptions>();
   const [selected, setSelected] = useState<AdminUser>();
   const [assignments, setAssignments] = useState<Assignment[]>([]);
-  const [active, setActive] = useState(true);
+  const [pending, setPending] = useState<{ user: AdminUser; action: AccountAction }>();
   const [project, setProject] = useState('');
   const [pole, setPole] = useState('');
   const [busy, setBusy] = useState(false);
@@ -119,11 +126,31 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
   }, []);
 
   function edit(user: AdminUser) {
-    setSelected(user); setAssignments(user.assignments ?? []); setActive(user.active); setError(''); setNotice('');
+    setSelected(user); setAssignments(user.assignments ?? []); setError(''); setNotice('');
   }
 
   function change(index: number, patch: Partial<Assignment>) {
     setAssignments(current => current.map((scope, row) => row === index ? { ...scope, ...patch } : scope));
+  }
+
+  async function confirmAction() {
+    if (!pending || busy) return;
+    const { user, action } = pending;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      if (action === 'Apagar') {
+        await deleteUser(user.id);
+        onDelete(user.id);
+        setNotice('Conta apagada definitivamente.');
+      } else {
+        const updated = await setUserActive(user.id, action === 'Reativar');
+        onSave(updated);
+        setNotice(updated.active ? 'Conta reativada. É necessário iniciar uma nova sessão.'
+          : 'Conta desativada. As sessões foram terminadas.');
+      }
+      if (selected?.id === user.id) setSelected(undefined);
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); setPending(undefined); }
   }
 
   async function saveAccess(event: FormEvent) {
@@ -131,7 +158,7 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
     if (!selected) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await saveUserAccess(selected.id, { active, assignments });
+      const result = await saveUserAccess(selected.id, { assignments });
       onSave(result); setSelected(undefined); setNotice('Acessos guardados.');
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
@@ -149,10 +176,15 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
   return <section className="access-users">
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {pending && <AdminConfirmation title={pending.action + ' conta?'} action={pending.action} busy={busy}
+      onCancel={() => setPending(undefined)} onConfirm={() => void confirmAction()}>
+      <strong>{pending.user.email ?? pending.user.username}</strong><br />
+      {pending.action === 'Apagar' ? 'A conta será apagada definitivamente. Esta ação não pode ser anulada.'
+        : pending.action === 'Desativar' ? 'Todas as sessões serão terminadas e a pessoa deixará de poder entrar.'
+        : 'A pessoa terá de iniciar uma nova sessão para voltar a entrar.'}
+    </AdminConfirmation>}
     {selected && <form className="access-editor" aria-label="Editar acessos" onSubmit={saveAccess}>
       <h3>Acessos de {selected.display_name}</h3>
-      <label className="access-active"><input type="checkbox" checked={active}
-        onChange={event => setActive(event.currentTarget.checked)} /> Conta ativa</label>
       {assignments.map((scope, index) => <fieldset key={index} disabled={busy} className="access-assignment">
         <legend>Atribuição {index + 1}</legend>
         <label>Perfil<select className="in" aria-label="Perfil" value={scope.role} onChange={event => change(index, emptyScope(event.currentTarget.value as Role))}>
@@ -202,8 +234,18 @@ export function UsersPanel({ users, onSave }: { users: AdminUser[]; onSave: (use
             {scope.role === 'admin' && ' · Âmbito operacional global'}
           </li>)}</ul> : 'Sem perfis atribuídos'}</td>
           <td>{user.active ? 'Ativo' : 'Inativo'}</td>
-          <td><button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
-            aria-label={`Editar acessos de ${user.email ?? user.username}`}>Editar acessos</button></td>
+          <td>{user.is_current ? 'Conta da sessão atual' :
+            <div className="bar account-actions">
+              <button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
+                aria-label={`Editar acessos de ${user.email ?? user.username}`}>Editar acessos</button>
+              <button className="btn sm" type="button" disabled={busy}
+                onClick={() => setPending({ user, action: user.active ? 'Desativar' : 'Reativar' })}>
+                {user.active ? 'Desativar' : 'Reativar'}
+              </button>
+              {user.deletion_blocked_reason === null && <button className="btn sm danger" type="button" disabled={busy}
+                onClick={() => setPending({ user, action: 'Apagar' })}>Apagar</button>}
+            </div>
+          }</td>
         </tr>)}</tbody>
       </table>
     </div>

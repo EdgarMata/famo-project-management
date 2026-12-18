@@ -3,7 +3,6 @@
 import logging
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -230,8 +229,11 @@ def change_password(
     settings: Settings = Depends(get_app_settings),
 ) -> AuthMeResponse:
     _set_no_store_headers(response)
-    user = db.scalar(select(UserAccount).where(UserAccount.id == auth_session.user_id).with_for_update())
-    if user is None or not user.must_change_password:
+    user = db.get(UserAccount, auth_session.user_id, with_for_update=True, populate_existing=True)
+    db.refresh(auth_session)
+    if user is None or not user.active or auth_session.revoked_at is not None:
+        raise AppError(status_code=401, code="unauthorized", message="Sessão inválida.")
+    if not user.must_change_password:
         raise AppError(status_code=409, code="password_change_unavailable", message="Esta alteração já não está disponível.")
     if payload.password != payload.password_confirmation:
         raise AppError(status_code=422, code="password_confirmation", message="As palavras-passe não coincidem.")
