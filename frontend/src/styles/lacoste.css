@@ -646,7 +646,17 @@ tbody tr:last-child td{border-bottom:none}
 .marks-dialog .pkrow input { accent-color: var(--ok); }
 .marks-dialog .pkrow input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .marks-dialog .pkrow:has(input:disabled) { cursor: default; }
-.mark-notice { bottom: 76px; }
+@keyframes mark-notice-fade {
+  0% { opacity: 0; transform: translate(-50%, 6px); }
+  10%, 76% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 4px); }
+}
+.mark-notice { bottom: 76px; max-width: calc(100vw - 24px); text-align: center; }
+.mark-notice .btn { color: var(--ink); }
+.mark-notice.auto { pointer-events: none; animation: mark-notice-fade 2.2s ease forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .mark-notice.auto { animation: none; }
+}
 @media (pointer: coarse) {
   .sb[data-act="pick"], .pilot-pick { min-height: 44px; touch-action: manipulation; }
 }
