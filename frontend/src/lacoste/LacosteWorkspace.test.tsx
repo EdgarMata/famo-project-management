@@ -173,3 +173,61 @@ it('abre Definições ao Admin operacional e mantém Administração e Dados res
   window.location.hash = '#lojas';
   expect(await screen.findAllByRole('button', { name: /Novo projeto/ })).not.toHaveLength(0);
 });
+
+it('move os atalhos de Projetos, Fabrico e Biblioteca para submenus no menu lateral', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    collections: { lojas: [], artigos: [], picagens: [], envios: [] },
+  })));
+  const user = userEvent.setup();
+  render(<ThemeProvider><LacosteWorkspace
+    identity={{ can_write_articles: true, is_superadmin: true, user: { id: 'admin', username: 'admin', display_name: 'Admin' } }}
+    onLogout={vi.fn()}
+  /></ThemeProvider>);
+
+  expect(screen.queryByRole('link', { name: 'Zonas e documentação' })).not.toBeInTheDocument();
+  const topBar = within(screen.getByRole('banner'));
+  expect(topBar.getByRole('heading', { name: 'Projetos / encomendas', level: 2 })).toHaveClass('top-page-title');
+  const projectsBar = (await screen.findAllByRole('button', { name: '+ Novo projeto' }))[0].closest('.bar');
+  expect(projectsBar).not.toBeNull();
+  expect(within(projectsBar as HTMLElement).getByRole('tab', { name: /Em curso/ })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Expandir navegação' }));
+
+  const sidebar = within(screen.getByRole('complementary'));
+  expect(sidebar.queryByRole('link', { name: 'Zonas' })).not.toBeInTheDocument();
+  await user.click(sidebar.getByRole('link', { name: 'Projetos' }));
+  expect(sidebar.queryByRole('link', { name: 'Zonas' })).not.toBeInTheDocument();
+
+  await user.click(sidebar.getByRole('button', { name: 'Expandir submenus de Projetos' }));
+  expect(sidebar.getByRole('link', { name: 'Zonas' })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Documentação' })).toBeVisible();
+
+  await user.click(sidebar.getByRole('link', { name: 'Zonas' }));
+  expect(await screen.findByRole('heading', { name: 'Zonas', level: 2 })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Zonas', current: 'page' })).toBeVisible();
+
+  await user.click(sidebar.getByRole('button', { name: 'Expandir submenus de Fabrico' }));
+  expect(sidebar.getByRole('link', { name: 'Ocorrências' })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Tarefas' })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Retrabalho' })).toBeVisible();
+
+  await user.click(sidebar.getByRole('link', { name: 'Retrabalho' }));
+  expect(await screen.findByRole('heading', { name: 'Retrabalho', level: 2 })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Retrabalho', current: 'page' })).toBeVisible();
+
+  await user.click(sidebar.getByRole('button', { name: 'Expandir submenus de Biblioteca de artigos' }));
+  expect(sidebar.getByRole('link', { name: 'BOM e Revisões' })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Assistente de Importação' })).toBeVisible();
+
+  await user.click(sidebar.getByRole('link', { name: 'Assistente de Importação' }));
+  expect(await screen.findByRole('heading', { name: 'Assistente de importação', level: 2 })).toBeVisible();
+
+  await user.click(sidebar.getByRole('button', { name: 'Expandir submenus de Produção' }));
+  expect(sidebar.getByRole('link', { name: 'Libertação' })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Prioridades' })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Lotes' })).toBeVisible();
+
+  await user.click(sidebar.getByRole('link', { name: 'Lotes' }));
+  expect(await screen.findByRole('heading', { name: 'Lotes', level: 2 })).toBeVisible();
+  expect(sidebar.getByRole('link', { name: 'Lotes', current: 'page' })).toBeVisible();
+});

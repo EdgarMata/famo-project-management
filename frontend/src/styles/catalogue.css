@@ -149,8 +149,12 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
 @media (max-width: 720px) {
   .theme-toggle { width: 44px; height: 44px; }
   .theme-options button { min-height: 44px; }
-  .lacoste-workspace .top-in { flex-wrap: nowrap; gap: 6px; padding-inline: 8px; }
+  .lacoste-workspace .top-in { flex-wrap: wrap; gap: 6px; padding-inline: 8px; }
   .lacoste-workspace .brand { gap: 6px; flex: 1; min-width: 0; }
+  .lacoste-workspace .top-page-title {
+    order: 10; flex: 1 0 100%; padding: 6px 6px 4px;
+    font-size: 20px; border-top: 1px solid rgba(255, 255, 255, .12);
+  }
 }
 @media (max-width: 400px) {
   .lacoste-workspace .top .sync span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

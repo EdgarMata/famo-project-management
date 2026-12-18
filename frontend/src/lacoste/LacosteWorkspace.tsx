@@ -12,10 +12,18 @@ import { PilotWorkspace } from './PilotWorkspace';
 import type { PickGesture } from './pickGestures';
 import { SettingsPage } from './RoutingSettings';
 import { FutureWorkspacePage, ImportWizardPreview, ModuleSectionLinks, WorkspacePageFrame } from './WorkspacePages';
+import { TopBarTitleContext } from './topBarTitle';
 import { renderMarkup } from './markup';
 import { createPlatform, fileUrl, type Platform } from './platform';
 import { mountWorkflows, type WorkspaceViewer } from './workflows';
-import { operationalModule, workspacePage, type WorkspaceModule } from './workspaceRoutes';
+import { futurePageTitles, moduleSubmenus, operationalModule, workspacePage, type WorkspaceModule } from './workspaceRoutes';
+
+const modulePageTitles: Record<WorkspaceModule, string> = {
+  lojas: 'Projetos / encomendas',
+  fabrico: 'Fabrico',
+  biblioteca: 'Biblioteca de artigos',
+  producao: 'Lista de produção',
+};
 
 const navigation = [
   ['lojas', 'Projetos', 'Projetos', 'M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6'],
@@ -24,21 +32,70 @@ const navigation = [
   ['producao', 'Produção', 'Produção', 'M8 6h13M8 12h13M8 18h13 M3 6h.01M3 12h.01M3 18h.01'],
 ] as const;
 
-function ModuleLinks({ activeModule, mobile = false, onSelect }: {
-  activeModule?: WorkspaceModule; mobile?: boolean; onSelect?: () => void;
+function ModuleLinks({ activeModule, hash = '', canPreviewImport = false, expanded = false, mobile = false, onSelect }: {
+  activeModule?: WorkspaceModule; hash?: string; canPreviewImport?: boolean; expanded?: boolean; mobile?: boolean; onSelect?: () => void;
 }) {
-  return navigation.map(([id, title, shortLabel, path]) => <a
-    key={id}
-    href={'#' + id}
-    aria-label={title}
-    title={mobile ? undefined : title}
-    aria-current={activeModule === id ? 'location' : undefined}
-    onClick={onSelect}
-  >
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
-    <span className="module-label" aria-hidden="true">{mobile ? shortLabel : title}</span>
-  </a>);
+  const [openMenus, setOpenMenus] = useState<Partial<Record<WorkspaceModule, boolean>>>({});
+  const currentPath = hash.slice(1);
+
+  if (mobile || !expanded) {
+    return navigation.map(([id, title, shortLabel, path]) => <a
+      key={id}
+      href={'#' + id}
+      aria-label={title}
+      title={mobile ? undefined : title}
+      aria-current={activeModule === id ? 'location' : undefined}
+      onClick={onSelect}
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
+      <span className="module-label" aria-hidden="true">{mobile ? shortLabel : title}</span>
+    </a>);
+  }
+
+  return navigation.map(([id, title, , path]) => {
+    const subitems = (moduleSubmenus[id] ?? []).filter(item => !item.requiresWriteArticles || canPreviewImport);
+    const hasSubmenu = subitems.length > 0;
+    const isSubActive = subitems.some(item => item.path === currentPath);
+    const isOpen = hasSubmenu && (openMenus[id] ?? isSubActive);
+    return <div key={id} className="module-group">
+      <div className="module-row">
+        <a
+          href={'#' + id}
+          aria-label={title}
+          title={title}
+          aria-current={activeModule === id ? 'location' : undefined}
+          onClick={onSelect}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
+          <span className="module-label" aria-hidden="true">{title}</span>
+        </a>
+        {hasSubmenu && <button
+          type="button"
+          className="submenu-toggle"
+          aria-expanded={isOpen}
+          aria-label={isOpen ? `Recolher submenus de ${title}` : `Expandir submenus de ${title}`}
+          onClick={() => setOpenMenus(current => ({ ...current, [id]: !isOpen }))}
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
+        </button>}
+      </div>
+      {isOpen && <div className="module-submenu">
+        {subitems.map(item => <a
+          key={item.path}
+          href={'#' + item.path}
+          aria-label={item.label}
+          aria-current={currentPath === item.path ? 'page' : undefined}
+          title={item.label}
+          onClick={onSelect}
+        >
+          {item.label}
+        </a>)}
+      </div>}
+    </div>;
+  });
 }
 
 function PageLink({ route, label, icon, active, onSelect }: {
@@ -268,20 +325,26 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   }
 
   let content: ReactNode;
+  let pageTitle = modulePageTitles[module];
   if (!page) {
     content = <>
-      <ModuleSectionLinks module={module} canPreviewImport={identity.can_write_articles} />
+      <ModuleSectionLinks module={module} />
       {legacyView ? <Fragment key={view.revision}>{view.content}</Fragment>
         : <PilotWorkspace module={module} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
     </>;
   } else if (page.kind === 'future') {
+    pageTitle = futurePageTitles[page.area];
     content = <FutureWorkspacePage area={page.area} />;
   } else if (page.kind === 'import-preview' ? identity.can_write_articles
     : page.kind === 'settings' ? canManageSettings : identity.is_superadmin) {
+    pageTitle = page.kind === 'admin' ? 'Administração'
+      : page.kind === 'settings' ? 'Definições'
+      : 'Assistente de importação';
     content = page.kind === 'admin' ? <AdminPage section={page.section} />
       : page.kind === 'settings' ? <SettingsPage section={page.section} refresh={refreshSettings} />
       : <ImportWizardPreview />;
   } else {
+    pageTitle = 'Acesso reservado';
     content = <WorkspacePageFrame title="Acesso reservado">
       <p>Esta página requer permissões adicionais.</p>
       <a className="workspace-back" href={'#' + module}>Voltar ao módulo</a>
@@ -303,7 +366,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <SidebarIcon expanded={navigationExpanded} />
         </button>
         <nav id="workspace-modules" aria-label="Navegação principal">
-          <ModuleLinks activeModule={activeModule} />
+          <ModuleLinks activeModule={activeModule} hash={hash} canPreviewImport={identity.can_write_articles} expanded={navigationExpanded} />
         </nav>
         <FutureLinks hash={hash} />
         <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
@@ -322,6 +385,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         <div className="brand"><BrandLogo darkSurface />
           <div className="bt"><span className="sup">Gestão de</span><h1>Projeto</h1></div>
         </div>
+        <h2 id="workspace-title" className="top-page-title" tabIndex={-1}>{pageTitle}</h2>
         <ThemeSelect />
         <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
       </div></header>
@@ -330,7 +394,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
       </nav>
       <main id="main">
         {logoutError && <p role="alert">Não foi possível terminar sessão. Tente novamente.</p>}
-        {content}
+        <TopBarTitleContext.Provider value={true}>{content}</TopBarTitleContext.Provider>
       </main>
     </div>
     {markNotice && <div className="mark-notice" role={markNotice.error ? 'alert' : 'status'}>
@@ -349,7 +413,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <SidebarIcon expanded />
         </button>
         <nav aria-label="Navegação lateral">
-          <ModuleLinks activeModule={activeModule} onSelect={closeMobileMenu} />
+          <ModuleLinks activeModule={activeModule} hash={hash} canPreviewImport={identity.can_write_articles} expanded onSelect={closeMobileMenu} />
         </nav>
         <FutureLinks hash={hash} onSelect={closeMobileMenu} />
         <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
