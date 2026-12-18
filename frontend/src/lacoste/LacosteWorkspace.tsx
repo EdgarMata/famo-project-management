@@ -169,7 +169,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     revision: 0, content: <div className="empty"><h3>A carregar dados…</h3></div>,
   });
   const [markSelection, setMarkSelection] = useState<MarkSelection | null>(null);
-  const [markNotice, setMarkNotice] = useState<{ message: string; error: boolean }>();
+  const [markNotice, setMarkNotice] = useState<{ id: number; message: string; error: boolean }>();
+  const markNoticeId = useRef(0);
   const [markRevision, setMarkRevision] = useState(0);
   const [viewer, setViewer] = useState<WorkspaceViewer | null>(null);
   const [logoutError, setLogoutError] = useState(false);
@@ -214,18 +215,24 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         return;
       }
       if (operation.completed.length === operation.components.length) {
-        setMarkNotice({ message: 'A operação já está concluída.', error: false });
+        setMarkNotice({ id: ++markNoticeId.current, message: 'A operação já está concluída.', error: false });
         return;
       }
       await savePilotMark(selection.project, selection.item, operation.sector, {
         action: 'record_all', version: operation.version,
       });
-      setMarkNotice({ message: `${selection.title} · ${operation.sector_label} concluída.`, error: false });
+      setMarkNotice({ id: ++markNoticeId.current, message: `${selection.title} · ${operation.sector_label} concluída.`, error: false });
       refreshMarks();
     } catch (error) {
-      setMarkNotice({ message: error instanceof Error ? error.message : 'Não foi possível concluir o pedido.', error: true });
+      setMarkNotice({ id: ++markNoticeId.current, message: error instanceof Error ? error.message : 'Não foi possível concluir o pedido.', error: true });
     }
   }, [refreshMarks]);
+
+  useEffect(() => {
+    if (!markNotice || markNotice.error) return;
+    const timer = window.setTimeout(() => setMarkNotice(undefined), 2200);
+    return () => window.clearTimeout(timer);
+  }, [markNotice]);
 
   useEffect(() => {
     function navigate() {
@@ -400,8 +407,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         <TopBarTitleContext.Provider value={true}>{content}</TopBarTitleContext.Provider>
       </main>
     </div>
-    {markNotice && <div className="mark-notice" role={markNotice.error ? 'alert' : 'status'}>
-      {markNotice.message} <button type="button" className="btn sm" onClick={() => setMarkNotice(undefined)}>Fechar</button>
+    {markNotice && <div key={markNotice.id} className={markNotice.error ? 'mark-notice' : 'mark-notice auto'} role={markNotice.error ? 'alert' : 'status'}>
+      {markNotice.message}{markNotice.error && <> <button type="button" className="btn sm" onClick={() => setMarkNotice(undefined)}>Fechar</button></>}
     </div>}
     <dialog ref={mobileMenu} id="workspace-mobile-menu" className="mobile-sidebar" aria-label="Menu de navegação"
       onClick={event => {
