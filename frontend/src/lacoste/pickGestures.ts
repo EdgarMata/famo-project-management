@@ -8,7 +8,8 @@ export function createPickGestures() {
     click(key: string, event: MouseEvent, allowShortcuts: boolean, activate: (gesture: PickGesture) => void) {
       const previous = pending.get(key);
       clearTimeout(previous?.timer);
-      if (!allowShortcuts || event.detail === 0 || ('pointerType' in event && event.pointerType !== 'mouse')) {
+      const isKeyboard = event.detail === 0 && (!('pointerType' in event) || !event.pointerType);
+      if (!allowShortcuts || isKeyboard) {
         pending.delete(key);
         activate('open');
         return;
