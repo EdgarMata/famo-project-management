@@ -1,4 +1,4 @@
-import { backupFileUrl, collections, jsonRequest, type Collection, type ExchangeRecord, type Platform, type ProjectTypeSettings, type Snapshot } from './platform';
+import { backupFileUrl, collections, jsonRequest, type Collection, type CustomerSettings, type ExchangeRecord, type Platform, type ProjectTypeSettings, type Snapshot } from './platform';
 import { decodeText, readZip, safeId, zipStored, type ZipEntry } from './zip';
 
 interface BackupRecord extends ExchangeRecord { collection: Collection }
@@ -10,6 +10,7 @@ interface AssetRef {
 export interface Backup {
   records: BackupRecord[];
   projectTypeSettings?: Pick<ProjectTypeSettings, "types">;
+  customerSettings?: Pick<CustomerSettings, "customers">;
   files: { id: string; entry: ZipEntry }[];
   refs: Map<string, AssetRef>;
   existing: Set<string>;
@@ -50,12 +51,20 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   const included: ZipEntry[] = [];
   const unique = new Set<string>();
   let projectTypeSettings: Backup["projectTypeSettings"];
+  let customerSettings: Backup["customerSettings"];
   for (const entry of entries) {
     if (/(?:^|\/)definicoes\/tipos-de-projeto\.json$/i.test(entry.name)) {
       if (projectTypeSettings) throw new Error("A cópia tem configurações de tipos repetidas.");
       const config = JSON.parse(decodeText(await entry.bytes()));
       if (!config || !Array.isArray(config.types)) throw new Error("Configuração de tipos inválida.");
       projectTypeSettings = { types: config.types };
+      continue;
+    }
+    if (/(?:^|\/)definicoes\/clientes\.json$/i.test(entry.name)) {
+      if (customerSettings) throw new Error("A cópia tem configurações de clientes repetidas.");
+      const config = JSON.parse(decodeText(await entry.bytes()));
+      if (!config || !Array.isArray(config.customers)) throw new Error("Configuração de clientes inválida.");
+      customerSettings = { customers: config.customers };
       continue;
     }
     const match = /(?:^|\/)dados\/(artigos|lojas|picagens|envios)\/([^/]+)\.json$/i.exec(entry.name);
@@ -94,7 +103,7 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   const archived = new Set(files.map(item => item.id));
   if (archived.size !== files.length) throw new Error('A cópia contém identificadores de ficheiro repetidos.');
   const missing = [...refs.keys()].filter(id => !available.has(id) && !archived.has(id));
-  return { records, projectTypeSettings, files, refs, existing, missing };
+  return { records, projectTypeSettings, customerSettings, files, refs, existing, missing };
 }
 
 export async function restoreBackup(platform: Platform, backup: Backup, replace: boolean, status: (text: string) => void) {
@@ -112,7 +121,12 @@ export async function restoreBackup(platform: Platform, backup: Backup, replace:
     uploaded++;
   }
   const result = await platform.api<{ written: number; skipped: number }>('/import/docs', {
-    method: 'POST', ...jsonRequest({ records: backup.records, project_type_settings: backup.projectTypeSettings, replace }),
+    method: 'POST', ...jsonRequest({
+      records: backup.records,
+      project_type_settings: backup.projectTypeSettings,
+      customer_settings: backup.customerSettings,
+      replace,
+    }),
   });
   await platform.poll(true);
   return { ...result, uploaded };
@@ -127,6 +141,7 @@ export async function exportBackup(platform: Platform, status: (text: string) =>
   const add = (name: string, value: unknown) =>
     entries.push({ name, bytes: encoder.encode(typeof value === 'string' ? value : JSON.stringify(value, null, 2)) });
   if (snapshot.project_type_settings) add("definicoes/tipos-de-projeto.json", { types: snapshot.project_type_settings.types });
+  if (snapshot.customer_settings) add("definicoes/clientes.json", { customers: snapshot.customer_settings.customers });
   for (const record of records) add('dados/' + record.collection + '/' + record.id + '.json', record.data);
 
   const refs = articleAssets(records);

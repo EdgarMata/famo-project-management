@@ -6,11 +6,15 @@ export const collections: Collection[] = ['artigos', 'lojas', 'picagens', 'envio
 export interface ExchangeRecord { id: string; data: Record<string, unknown> }
 export interface ProjectType { id: string; name: string; active: boolean }
 export interface ProjectTypeSettings { revision: number; types: ProjectType[] }
+export interface Customer { id: string; name: string; active: boolean }
+export interface CustomerSettings { revision: number; customers: Customer[] }
 
 export interface Snapshot {
   collections: Record<Collection, ExchangeRecord[]>;
   project_types?: ProjectType[];
   project_type_settings?: ProjectTypeSettings;
+  customers?: Customer[];
+  customer_settings?: CustomerSettings;
   project_poles?: Record<string, string>;
   routing?: RoutingSettings;
   operation_poles?: Record<string, Record<string, Record<string, string>>>;
@@ -162,6 +166,7 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
   return {
     api, checkSession, saveFile, poll,
     projectTypes: () => state?.project_types ?? [],
+    customers: () => state?.customers ?? [],
     projectPole: (id: string) => state?.project_poles?.[id],
     routing: () => state?.routing,
     operationPole(project: string, item: string, sector: string) {

@@ -1,6 +1,6 @@
 export type WorkspaceModule = 'lojas' | 'fabrico' | 'biblioteca' | 'producao';
 export type AdminSection = 'utilizadores' | 'convites' | 'permissoes' | 'auditoria';
-export type SettingsSection = 'gamas-operatorias' | 'tipos-de-projeto';
+export type SettingsSection = 'gamas-operatorias' | 'tipos-de-projeto' | 'clientes';
 
 export const moduleSections = {
   lojas: { path: 'lojas/zonas-e-documentacao', title: 'Zonas e documentação' },
@@ -68,6 +68,7 @@ export function workspacePage(hash: string): WorkspacePage | undefined {
     case 'definicoes':
     case 'definicoes/gamas-operatorias': return { kind: 'settings', section: 'gamas-operatorias' };
     case 'definicoes/tipos-de-projeto': return { kind: 'settings', section: 'tipos-de-projeto' };
+    case 'definicoes/clientes': return { kind: 'settings', section: 'clientes' };
     case 'inicio': return { kind: 'future', area: 'inicio' };
     case 'logistica': return { kind: 'future', area: 'logistica' };
     case 'instalacao': return { kind: 'future', area: 'instalacao' };
