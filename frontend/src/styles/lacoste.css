@@ -141,9 +141,11 @@ tr.row-env td{background:var(--ok-soft)!important}
 .cmtab td{white-space:nowrap}
 .cmtab td:nth-last-child(5), .cmtab td:nth-last-child(4){white-space:normal;min-width:180px}
 @media (max-width:720px){.cmtab td{white-space:normal}}
+@media (max-width:720px) {
   .user-editor-dialog { width: calc(100% - 1rem); max-height: calc(100dvh - 1rem); padding: 1rem; }
   .user-editor-actions { align-items: stretch; }
-  .user-editor-actions > button { flex: 1 1 100%; }.cmtab td{white-space:normal}}
+  .user-editor-actions > button { flex: 1 1 100%; }
+}
 .maqs{display:flex;flex-wrap:wrap;gap:3px;padding:3px 4px;justify-content:center}
 .maqs.off .maq{opacity:.45}
 .maq{border:1px solid var(--line);background:#fff;border-radius:5px;padding:1px 5px;font-size:10.5px;font-weight:600;line-height:1.35;font-family:inherit;letter-spacing:.02em;color:var(--muted);cursor:pointer}

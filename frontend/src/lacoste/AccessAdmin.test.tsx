@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { vi, expect, it } from 'vitest';
+import { beforeEach, vi, expect, it } from 'vitest';
 
 import {
   loadMatrix, loadProjectOptions, resetAdminUserPassword, saveMatrix, updateAdminUser,
@@ -15,6 +15,13 @@ vi.mock('../catalogue/api', () => ({
   saveMatrix: vi.fn(),
   updateAdminUser: vi.fn(),
 }));
+
+beforeEach(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
 
 it('edita a matriz de 9 perfis pelo teclado, cancela o rascunho e apresenta o histórico guardado', async () => {
   const matrix: Matrix = {
@@ -125,7 +132,7 @@ it('não apresenta restrição por projeto na atribuição de perfis, mantendo p
   expect(within(form).queryByLabelText('Projeto')).not.toBeInTheDocument();
   await user.selectOptions(within(form).getByLabelText('Polo'), 'polo-2');
   await user.selectOptions(within(form).getByLabelText('Setor'), 'corte');
-  await user.click(within(form).getByRole('button', { name: 'Guardar' }));
+  await user.click(within(form).getByRole('button', { name: 'Guardar alterações' }));
 
   expect(updateAdminUser).toHaveBeenCalledWith('u-1', {
     display_name: 'Técnico Teste',
@@ -193,7 +200,7 @@ it('exige confirmação para repor palavra-passe e apresenta a temporária uma �
   await user.click(within(form).getByRole('button', { name: 'Confirmar reposição' }));
 
   expect(resetAdminUserPassword).toHaveBeenCalledWith('u-3');
-  expect(await within(form).findByLabelText('Palavra-passe temporária')).toHaveTextContent(
+  expect(await within(form).findByRole('status', { name: 'Palavra-passe temporária' })).toHaveTextContent(
     'password-temporaria-sintetica',
   );
   expect(updateAdminUser).not.toHaveBeenCalled();

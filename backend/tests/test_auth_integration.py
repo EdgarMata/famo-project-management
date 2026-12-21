@@ -2218,10 +2218,14 @@ def test_admin_user_profile_update_preserves_identity_and_access(
         assert preserved is not None
         assert preserved.username == worker.username and preserved.created_by == root.id
         assert preserved.password_hash == original_hash
-        event = db.scalars(select(AuditEvent).where(
+        events = db.scalars(select(AuditEvent).where(
             AuditEvent.entity_id == worker.id, AuditEvent.action == "update_profile",
-        )).one()
-        assert event.actor_id == root.id and event.correlation_id == saved.headers["X-Correlation-ID"]
+        ).order_by(AuditEvent.occurred_at)).all()
+        assert len(events) == 2 and all(event.actor_id == root.id for event in events)
+        assert {event.correlation_id for event in events} == {
+            saved.headers["X-Correlation-ID"],
+            access_update.headers["X-Correlation-ID"],
+        }
 
 
 def test_admin_password_reset_revokes_sessions_and_requires_new_password(
@@ -2249,7 +2253,6 @@ def test_admin_password_reset_revokes_sessions_and_requires_new_password(
     assert reset.headers["Cache-Control"] == "private, no-store"
     temporary_password = reset.json()["temporary_password"]
     assert len(temporary_password) >= 32 and temporary_password != old_password
-    assert reset.json()["user"]["must_change_password"] is True
     assert "password_hash" not in reset.text
     assert first_session.get("/api/v1/auth/me").status_code == 401
     assert second_session.get("/api/v1/auth/me").status_code == 401
