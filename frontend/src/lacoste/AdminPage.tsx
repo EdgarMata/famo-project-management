@@ -118,15 +118,16 @@ function AdminPanel({ section }: { section: Exclude<AdminSection, 'auditoria'> }
         <label>E-mail <input className="in" type="email" name="email" autoComplete="off" maxLength={254} required /></label>
         <button className="btn pri" type="submit" disabled={busy || loading}>Enviar convite</button>
       </form>
-      {invites.length > 0 && <div className="tw" tabIndex={0} role="region" aria-label="Lista de convites">
-        <table>
-          <thead><tr><th>E-mail</th><th>Estado</th><th>Envio</th><th>Validade</th><th>Ações</th></tr></thead>
+      {invites.length > 0 && <div className="tw admin-records-wrap" tabIndex={0} role="region" aria-label="Lista de convites">
+        <table className="admin-records admin-invitations-table">
+          <thead><tr><th scope="col">E-mail</th><th scope="col">Estado</th><th scope="col">Envio</th>
+            <th scope="col">Validade</th><th scope="col">Ações</th></tr></thead>
           <tbody>{invites.map(invite => <tr key={invite.id}>
-            <td>{invite.email}</td>
-            <td>{statuses[invite.status]}</td>
-            <td className={invite.delivery === 'failed' ? 'admin-delivery-failed' : undefined}>{deliveries[invite.delivery]}</td>
-            <td><time dateTime={invite.expires_at}>{formatter.format(new Date(invite.expires_at))}</time></td>
-            <td><div className="bar">
+            <td data-label="E-mail">{invite.email}</td>
+            <td data-label="Estado">{statuses[invite.status]}</td>
+            <td data-label="Envio" className={invite.delivery === 'failed' ? 'admin-delivery-failed' : undefined}>{deliveries[invite.delivery]}</td>
+            <td data-label="Validade"><time dateTime={invite.expires_at}>{formatter.format(new Date(invite.expires_at))}</time></td>
+            <td data-label="Ações"><div className="bar admin-row-actions">
               {invite.status !== 'accepted' && <button className="btn sm" type="button" disabled={busy}
                 onClick={() => void save(() => changeInvitation(invite.id, 'resend'))}>Reenviar</button>}
               {invite.status === 'pending' && <button className="btn sm" type="button" disabled={busy}

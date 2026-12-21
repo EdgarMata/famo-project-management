@@ -180,12 +180,14 @@ export function UsersPanel({ users, onSave, onDelete }: {
       onClose={() => setSelected(undefined)}
       onSaved={user => { onSave(user); setSelected(undefined); setNotice('Utilizador atualizado.'); }}
       onUserChanged={onSave} />}
-    <div className="tw" tabIndex={0} role="region" aria-label="Lista de utilizadores">
-      <table>
-        <thead><tr><th>Utilizador</th><th>Nome</th><th>Perfis e âmbito</th><th>Estado</th><th>Ações</th></tr></thead>
+    <div className="tw admin-records-wrap" tabIndex={0} role="region" aria-label="Lista de utilizadores">
+      <table className="admin-records admin-users-table">
+        <thead><tr><th scope="col">Utilizador</th><th scope="col">Nome</th>
+          <th scope="col">Perfis e âmbito</th><th scope="col">Estado</th><th scope="col">Ações</th></tr></thead>
         <tbody>{users.map(user => <tr key={user.id}>
-          <td>{user.email ?? user.username}</td><td>{user.display_name}</td>
-          <td>{user.assignments?.length ? <ul className="access-scopes">{user.assignments.map((scope, index) => <li key={index}>
+          <td data-label="Utilizador">{user.email ?? user.username}</td>
+          <td data-label="Nome">{user.display_name}</td>
+          <td data-label="Perfis e âmbito">{user.assignments?.length ? <ul className="access-scopes">{user.assignments.map((scope, index) => <li key={index}>
             {roles[scope.role]}
             {scope.pole && ` · ${options?.poles?.[scope.pole] ?? scope.pole}`}{scope.sector && ` · ${options?.sectors[scope.sector] ?? scope.sector}`}
             {unscopedRoles.has(scope.role) && ' · Todos os projetos'}
@@ -193,9 +195,9 @@ export function UsersPanel({ users, onSave, onDelete }: {
             {scope.role === 'operator' && !scope.pole && ' · Sem âmbito'}
             {scope.role === 'admin' && ' · Âmbito operacional global'}
           </li>)}</ul> : 'Sem perfis atribuídos'}</td>
-          <td>{user.active ? 'Ativo' : 'Inativo'}</td>
-          <td>{user.is_current ? 'Conta da sessão atual' :
-            <div className="bar account-actions">
+          <td data-label="Estado">{user.active ? 'Ativo' : 'Inativo'}</td>
+          <td data-label="Ações">{user.is_current ? 'Conta da sessão atual' :
+            <div className="bar account-actions admin-row-actions">
               <button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
                 aria-label={`Editar utilizador de ${user.email ?? user.username}`}>Editar utilizador</button>
               <button className="btn sm" type="button" disabled={busy}

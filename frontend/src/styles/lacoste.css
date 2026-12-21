@@ -602,9 +602,50 @@ tbody tr:last-child td{border-bottom:none}
 .import-steps [aria-current="step"]{color:var(--accent);background:var(--accent-soft);border-color:var(--accent);font-weight:700}
 .import-controls{margin-top:.5rem}
 .workspace-admin table td{overflow-wrap:anywhere}
+.admin-records-wrap{min-width:0}
+.admin-row-actions{gap:.5rem}
 @media (max-width:520px){
   .module-section-links{justify-content:flex-start}
   .import-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:720px){
+  .admin-records-wrap{overflow:visible}
+  .workspace-admin .admin-records{display:block;border-collapse:separate;border-spacing:0}
+  .workspace-admin .admin-records thead{
+    position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+    clip:rect(0,0,0,0);white-space:nowrap;border:0
+  }
+  .workspace-admin .admin-records tbody{display:grid;width:100%;gap:.75rem}
+  .workspace-admin .admin-records tbody tr{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;
+    padding:.75rem;border:1px solid var(--line);border-radius:.65rem;background:var(--surface)
+  }
+  .workspace-admin .admin-records td{
+    display:block;min-width:0;padding:0;border:0;text-align:left;vertical-align:top;
+    overflow-wrap:anywhere
+  }
+  .workspace-admin .admin-records td::before{
+    content:attr(data-label);display:block;margin-bottom:.2rem;color:var(--muted);
+    font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase
+  }
+  .workspace-admin .admin-users-table td:nth-child(1),
+  .workspace-admin .admin-users-table td:nth-child(2),
+  .workspace-admin .admin-users-table td:nth-child(3),
+  .workspace-admin .admin-users-table td:nth-child(5),
+  .workspace-admin .admin-invitations-table td:nth-child(1),
+  .workspace-admin .admin-invitations-table td:nth-child(4),
+  .workspace-admin .admin-invitations-table td:nth-child(5){grid-column:1 / -1}
+  .workspace-admin .admin-users-table .access-scopes{display:grid;gap:.25rem;list-style:none;padding:0}
+  .workspace-admin .admin-row-actions{align-items:stretch}
+  .workspace-admin .admin-row-actions > .btn{min-height:44px;justify-content:center}
+  .workspace-admin .account-actions > .btn{flex:1 1 8rem}
+  .workspace-admin .admin-invitations-table time{white-space:nowrap}
+}
+@media (max-width:380px){
+  .admin-invite-form{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch}
+  .admin-invite-form label{display:grid;gap:.25rem;min-width:0}
+  .admin-invite-form label input{width:100%;min-width:0}
+  .admin-invite-form > .btn{width:100%;min-height:44px}
 }
 
 .access-tabs { margin-block: .85rem; }
