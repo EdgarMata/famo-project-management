@@ -10,8 +10,9 @@ from app.core.errors import AppError
 from app.modules.identity.lifecycle import confirm_admin, lock_target, set_active
 from app.modules.identity.models import UserAccount
 from app.modules.identity.permissions import (
-    ACTIONS, ADMIN_ACTIONS, GLOBAL_ROLES, ROLES, Assignment, OperationalAdmin, PermissionChange, ProjectPole, Role,
-    RoleAssignment, RolePermission, editable_permission, forbidden, valid_pole,
+    ACTIONS, ADMIN_MATRIX_ACTIONS, GLOBAL_ROLES, ROLES, UNSCOPED_ROLES, Assignment,
+    OperationalAdmin, PermissionChange, ProjectPole, Role, RoleAssignment, RolePermission, editable_permission,
+    forbidden, valid_pole,
 )
 from app.modules.lacoste.contract import check_id
 from app.modules.lacoste.models import OperationalRecord
@@ -59,7 +60,7 @@ def matrix(db: Session) -> dict:
                 "key": key, "area": area, "label": label, "state": state,
                 "editable_roles": [role for role in ROLES if editable_permission(key, role)],
                 "allowed": {
-                    role: role == "superadmin" or (role == "admin" and key in ADMIN_ACTIONS)
+                    role: role == "superadmin" or (role == "admin" and key in ADMIN_MATRIX_ACTIONS)
                     or (editable_permission(key, role) and values.get((role, key), False))
                     for role in ROLES
                 },
@@ -133,9 +134,11 @@ def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: 
         key = (scope.role, project, pole, sector)
         valid = (
             (scope.role in GLOBAL_ROLES and not (project or pole or sector)) or
-            (scope.role == "technical" and project and not (pole or sector)
-             and db.get(OperationalRecord, ("lojas", check_id(project))) is not None) or
-            (scope.role == "production" and not project and valid_pole(pole) and (not sector or sector in sectors)) or
+            (scope.role in UNSCOPED_ROLES and not (project or pole or sector)) or
+            (scope.role == "production" and not project and (
+                (not pole and not sector) or (valid_pole(pole) and (not sector or sector in sectors))
+            )) or
+            (scope.role == "logistics" and not project and not sector and (not pole or valid_pole(pole))) or
             (scope.role == "operator" and not project and (
                 (not pole and not sector) or (valid_pole(pole) and sector in sectors)
             ))

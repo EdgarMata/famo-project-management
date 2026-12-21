@@ -207,7 +207,10 @@ it('abre Definições ao Admin operacional e mantém Administração e Dados res
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   const identity = {
     can_write_articles: true, is_superadmin: false,
-    profile_actions: ['routing.manage', 'operation_pole.assign', 'technical.edit', 'work.read'],
+    profile_actions: [
+      'routing.manage', 'project_types.manage', 'customers.manage',
+      'operation_pole.assign', 'technical.edit', 'work.read', 'projects.edit',
+    ],
     user: { id: 'operacional', username: 'operacional', display_name: 'Admin operacional' },
   };
   const fetcher = vi.fn(async (input: string) => {
@@ -294,4 +297,55 @@ it('move os atalhos de Projetos, Fabrico e Biblioteca para submenus no menu late
   await user.click(sidebar.getByRole('link', { name: 'Lotes' }));
   expect(await screen.findByRole('heading', { name: 'Lotes', level: 2 })).toBeVisible();
   expect(sidebar.getByRole('link', { name: 'Lotes', current: 'page' })).toBeVisible();
+});
+
+it('oculta no menu lateral os módulos e secções sem permissão para o perfil', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ projects: [], awaiting_scope: false })));
+  render(<ThemeProvider><LacosteWorkspace
+    identity={{
+      can_write_articles: false,
+      is_superadmin: false,
+      profile_actions: [],
+      scoped_actions: ['fabrico.read', 'marks.record'],
+      user: { id: 'op1', username: 'op1', display_name: 'Operador Corte' },
+    }}
+    onLogout={vi.fn()}
+  /></ThemeProvider>);
+
+  const sidebar = within(screen.getByRole('complementary'));
+  expect(sidebar.getByRole('link', { name: 'Fabrico' })).toBeVisible();
+  expect(sidebar.queryByRole('link', { name: 'Projetos' })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('link', { name: 'Biblioteca de artigos' })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('link', { name: 'Produção' })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('link', { name: 'Logística' })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('link', { name: 'Definições' })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('link', { name: 'Administração' })).not.toBeInTheDocument();
+  expect(await screen.findByText('Sem trabalho disponível no âmbito atribuído')).toBeVisible();
+});
+
+it('mantém os separadores Em curso e Enviados funcionais com profile_actions ativo', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    collections: {
+      lojas: [{ id: 'p1', data: { nome: 'Projeto Ativo Teste', estado: 'Em preparação', itens: [] } }],
+      artigos: [], picagens: [], envios: [],
+    },
+    customers: [],
+    project_types: [],
+  })));
+  const user = userEvent.setup();
+  render(<ThemeProvider><LacosteWorkspace
+    identity={{
+      can_write_articles: true,
+      is_superadmin: true,
+      profile_actions: ['work.read', 'projects.edit', 'fabrico.read', 'library.read', 'production.read'],
+      user: { id: 'sa', username: 'sa', display_name: 'Superadmin' },
+    }}
+    onLogout={vi.fn()}
+  /></ThemeProvider>);
+
+  const enviados = await screen.findByRole('tab', { name: /Enviados/ });
+  await user.click(enviados);
+  expect(await screen.findByRole('heading', { name: 'Ainda não há projetos enviados' })).toBeVisible();
 });

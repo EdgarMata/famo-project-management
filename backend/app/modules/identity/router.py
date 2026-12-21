@@ -80,6 +80,7 @@ def _build_me_response(db: Session, auth_session: AuthSession) -> AuthMeResponse
         can_write_articles=not user.must_change_password and access.global_action("technical.edit"),
         access_pending=access.awaiting_scope(),
         profile_actions=[] if user.must_change_password else sorted(access.global_actions),
+        scoped_actions=[] if user.must_change_password else sorted(access.scoped_actions),
         must_change_password=user.must_change_password,
         is_superadmin=user.is_superadmin and not user.must_change_password,
         user=AuthenticatedUserResponse(

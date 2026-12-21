@@ -9,6 +9,7 @@ export interface Identity {
   must_change_password?: boolean;
   access_pending?: boolean;
   profile_actions?: string[];
+  scoped_actions?: string[];
   user: { id: string; username: string; display_name: string };
 }
 
@@ -21,7 +22,16 @@ export type AdminUser = Identity['user'] & {
   email?: string | null;
 };
 
-export type Role = 'superadmin' | 'admin' | 'technical' | 'production' | 'operator';
+export type Role =
+  | 'superadmin'
+  | 'admin'
+  | 'manager'
+  | 'technical'
+  | 'production'
+  | 'operator'
+  | 'logistics'
+  | 'installation'
+  | 'viewer';
 export interface Assignment { role: Role; project: string; pole: string; sector: string }
 export interface Matrix {
   roles: Record<Role, string>;

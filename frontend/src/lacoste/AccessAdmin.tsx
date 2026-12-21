@@ -7,9 +7,17 @@ import {
 import { AdminConfirmation } from './AdminConfirmation';
 
 const roles: Record<Role, string> = {
-  superadmin: 'Superadmin', admin: 'Admin', technical: 'Gabinete Técnico',
-  production: 'Responsável de Produção', operator: 'Operador',
+  superadmin: 'Superadmin',
+  admin: 'Admin',
+  manager: 'Gestor de Projeto',
+  technical: 'Gabinete Técnico',
+  production: 'Resp. Produção',
+  operator: 'Operador',
+  logistics: 'Logística',
+  installation: 'Instalação',
+  viewer: 'Consulta',
 };
+const unscopedRoles = new Set<Role>(['manager', 'technical', 'installation', 'viewer']);
 const emptyScope = (role: Role): Assignment => ({ role, project: '', pole: '', sector: '' });
 const message = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir o pedido.';
 
@@ -190,17 +198,19 @@ export function UsersPanel({ users, onSave, onDelete }: {
         <label>Perfil<select className="in" aria-label="Perfil" value={scope.role} onChange={event => change(index, emptyScope(event.currentTarget.value as Role))}>
           {Object.entries(roles).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
         </select></label>
+        {scope.role === 'superadmin' && <span>Acesso global protegido</span>}
         {scope.role === 'admin' && <span>Todos os projetos, polos e setores</span>}
-        {scope.role === 'technical' && <label>Projeto<select className="in" aria-label="Projeto" required value={scope.project}
-          onChange={event => change(index, { project: event.currentTarget.value })}>
-          <option value="">Escolher projeto</option>
-          {scope.project && !options?.projects.some(item => item.id === scope.project) && <option value={scope.project}>{scope.project}</option>}
-          {options?.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        {unscopedRoles.has(scope.role) && <span>Todos os projetos (sem restrição de polo ou setor)</span>}
+        {scope.role === 'logistics' && <label>Polo<select className="in" aria-label="Polo" value={scope.pole}
+          onChange={event => change(index, { pole: event.currentTarget.value, sector: '' })}>
+          <option value="">Todos os polos</option>
+          {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
+          {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
         </select></label>}
         {(scope.role === 'production' || scope.role === 'operator') && <>
-          <label>Polo<select className="in" aria-label="Polo" required={scope.role === 'production'} value={scope.pole}
+          <label>Polo<select className="in" aria-label="Polo" value={scope.pole}
             onChange={event => change(index, { pole: event.currentTarget.value, ...(!event.currentTarget.value && { sector: '' }) })}>
-            <option value="">Sem polo atribuído</option>
+            <option value="">{scope.role === 'production' ? 'Todos os polos' : 'Sem polo atribuído'}</option>
             {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
             {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
           </select></label>
@@ -228,8 +238,10 @@ export function UsersPanel({ users, onSave, onDelete }: {
         <tbody>{users.map(user => <tr key={user.id}>
           <td>{user.email ?? user.username}</td><td>{user.display_name}</td>
           <td>{user.assignments?.length ? <ul className="access-scopes">{user.assignments.map((scope, index) => <li key={index}>
-            {roles[scope.role]}{scope.project && ` · ${options?.projects.find(item => item.id === scope.project)?.name ?? scope.project}`}
-            {scope.pole && ` · ${scope.pole}`}{scope.sector && ` · ${options?.sectors[scope.sector] ?? scope.sector}`}
+            {roles[scope.role]}
+            {scope.pole && ` · ${options?.poles?.[scope.pole] ?? scope.pole}`}{scope.sector && ` · ${options?.sectors[scope.sector] ?? scope.sector}`}
+            {unscopedRoles.has(scope.role) && ' · Todos os projetos'}
+            {(scope.role === 'production' || scope.role === 'logistics') && !scope.pole && ' · Todos os polos'}
             {scope.role === 'operator' && !scope.pole && ' · Sem âmbito'}
             {scope.role === 'admin' && ' · Âmbito operacional global'}
           </li>)}</ul> : 'Sem perfis atribuídos'}</td>

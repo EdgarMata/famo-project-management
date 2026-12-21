@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261218_0015" in current_head
+    assert "20261219_0016" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -316,7 +316,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     run_alembic("upgrade", "20261218_0013")
     assert "20261218_0013" in run_alembic("current")
     run_alembic("upgrade", "head")
-    assert "20261218_0015" in run_alembic("current")
+    assert "20261219_0016" in run_alembic("current")
     with pg_engine.connect() as conn:
         assert conn.execute(text(
             "SELECT count(*) FROM user_account WHERE NOT must_change_password AND created_by IS NULL"
@@ -338,7 +338,10 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
         assert conn.execute(text("SELECT count(*) FROM pilot_operational_admin")).scalar_one() == 0
         assert {role: allowed for role, allowed in conn.execute(text(
             "SELECT role, allowed FROM pilot_role_permission WHERE action = 'marks.record_all'"
-        ))} == {"superadmin": True, "production": True, "technical": False, "operator": False}
+        ))} == {
+            "superadmin": True, "admin": True, "manager": False, "technical": False,
+            "production": True, "operator": False, "logistics": False, "installation": False, "viewer": False,
+        }
         assert conn.execute(text(
             "SELECT user_id, role, project, pole, sector FROM pilot_role_assignment"
         )).one() == (operator_id, "operator", "", "", "")

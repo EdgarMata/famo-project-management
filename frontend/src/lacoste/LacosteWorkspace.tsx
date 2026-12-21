@@ -33,14 +33,15 @@ const navigation = [
   ['producao', 'Produção', 'Produção', 'M8 6h13M8 12h13M8 18h13 M3 6h.01M3 12h.01M3 18h.01'],
 ] as const;
 
-function ModuleLinks({ activeModule, hash = '', canPreviewImport = false, expanded = false, mobile = false, onSelect }: {
-  activeModule?: WorkspaceModule; hash?: string; canPreviewImport?: boolean; expanded?: boolean; mobile?: boolean; onSelect?: () => void;
+function ModuleLinks({ activeModule, allowedModules, hash = '', canPreviewImport = false, expanded = false, mobile = false, onSelect }: {
+  activeModule?: WorkspaceModule; allowedModules?: WorkspaceModule[]; hash?: string; canPreviewImport?: boolean; expanded?: boolean; mobile?: boolean; onSelect?: () => void;
 }) {
   const [openMenus, setOpenMenus] = useState<Partial<Record<WorkspaceModule, boolean>>>({});
   const currentPath = hash.slice(1);
+  const items = allowedModules ? navigation.filter(([id]) => allowedModules.includes(id)) : navigation;
 
   if (mobile || !expanded) {
-    return navigation.map(([id, title, shortLabel, path]) => <a
+    return items.map(([id, title, shortLabel, path]) => <a
       key={id}
       href={'#' + id}
       aria-label={title}
@@ -54,7 +55,7 @@ function ModuleLinks({ activeModule, hash = '', canPreviewImport = false, expand
     </a>);
   }
 
-  return navigation.map(([id, title, , path]) => {
+  return items.map(([id, title, , path]) => {
     const subitems = (moduleSubmenus[id] ?? []).filter(item => !item.requiresWriteArticles || canPreviewImport);
     const hasSubmenu = subitems.length > 0;
     const isSubActive = subitems.some(item => item.path === currentPath);
@@ -110,14 +111,17 @@ function PageLink({ route, label, icon, active, onSelect }: {
   </a>;
 }
 
-function FutureLinks({ hash, onSelect }: { hash: string; onSelect?: () => void }) {
+function FutureLinks({ hash, allowedAreas, onSelect }: { hash: string; allowedAreas?: Set<string>; onSelect?: () => void }) {
+  const links = [
+    ['inicio', 'Acompanhamento', 'M3 11 12 3l9 8v9h-6v-6H9v6H3z'],
+    ['logistica', 'Logística', 'M3 5h12v12H3z M15 9h3l3 3v5h-6 M8 17v2m10-2v2'],
+    ['instalacao', 'Instalação', 'M3 20h18 M5 20V9l7-6 7 6v11 M9 13l2 2 4-4'],
+  ] as const;
+  const visible = allowedAreas ? links.filter(([route]) => allowedAreas.has(route)) : links;
+  if (!visible.length) return null;
   return <nav className="future-links" aria-label="Outras áreas">
-    <PageLink route="inicio" label="Acompanhamento" active={hash === '#inicio'}
-      icon="M3 11 12 3l9 8v9h-6v-6H9v6H3z" onSelect={onSelect} />
-    <PageLink route="logistica" label="Logística" active={hash === '#logistica'}
-      icon="M3 5h12v12H3z M15 9h3l3 3v5h-6 M8 17v2m10-2v2" onSelect={onSelect} />
-    <PageLink route="instalacao" label="Instalação" active={hash === '#instalacao'}
-      icon="M3 20h18 M5 20V9l7-6 7 6v11 M9 13l2 2 4-4" onSelect={onSelect} />
+    {visible.map(([route, label, icon]) => <PageLink key={route} route={route} label={label} active={hash === '#' + route}
+      icon={icon} onSelect={onSelect} />)}
   </nav>;
 }
 
@@ -161,10 +165,6 @@ function SidebarActions({ canBackup, loggingOut, canManageAccess, canManageSetti
 
 export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { identity: Identity; onLogout: () => void }) {
   const [identity, setIdentity] = useState(initialIdentity);
-  const legacyView = initialIdentity.profile_actions === undefined || identity.can_write_articles || identity.is_superadmin;
-  const canBackup = identity.is_superadmin;
-  const canManageSettings = identity.is_superadmin || Boolean(identity.profile_actions?.includes('routing.manage'));
-  const canAssignPole = identity.is_superadmin || Boolean(identity.profile_actions?.includes('operation_pole.assign'));
   const [view, setView] = useState<{ revision: number; content: ReactNode }>({
     revision: 0, content: <div className="empty"><h3>A carregar dados…</h3></div>,
   });
@@ -178,16 +178,56 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   const [navigationExpanded, setNavigationExpanded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hash, setHash] = useState(() => window.location.hash);
-  const page = workspacePage(hash);
-  const module = operationalModule(hash);
-  const activeModule = !page || page.kind === 'import-preview' || (
-    page.kind === 'future' && !['inicio', 'logistica', 'instalacao'].includes(page.area)
-  ) ? module : undefined;
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const mobileToggle = useRef<HTMLButtonElement>(null);
   const mobileMenu = useRef<HTMLDialogElement>(null);
   const platformRef = useRef<Platform | null>(null);
   const [backupPlatform, setBackupPlatform] = useState<Platform | null>(null);
+
+  const hasGlobal = (action: string) => Boolean(identity.profile_actions?.includes(action));
+  const hasAny = (action: string) => hasGlobal(action) || Boolean(identity.scoped_actions?.includes(action));
+  const filterByActions = initialIdentity.profile_actions !== undefined && !identity.is_superadmin;
+  const legacyView = initialIdentity.profile_actions === undefined
+    || identity.is_superadmin
+    || identity.can_write_articles
+    || ['work.read', 'library.read', 'fabrico.read', 'production.read'].some(hasGlobal);
+  const canBackup = identity.is_superadmin;
+  const canRouting = identity.is_superadmin || hasGlobal('routing.manage');
+  const canProjectTypes = identity.is_superadmin || hasGlobal('project_types.manage');
+  const canCustomers = identity.is_superadmin || hasGlobal('customers.manage');
+  const canManageSettings = canRouting || canProjectTypes || canCustomers;
+  const canAssignPole = identity.is_superadmin || hasAny('operation_pole.assign');
+  const canPreviewImport = identity.is_superadmin || identity.can_write_articles || hasGlobal('library.import');
+  const canWriteWorkflow = identity.is_superadmin || identity.can_write_articles || [
+    'projects.edit', 'projects.state', 'projects.zones', 'projects.items', 'projects.delete',
+    'technical.edit', 'library.import', 'library.bom', 'drawings.manage', 'shipments.record', 'shipments.annul',
+  ].some(hasAny);
+  const auditedShipments = !identity.is_superadmin && (
+    identity.can_write_articles || hasAny('shipments.record') || hasAny('shipments.annul')
+  );
+  const allowedModules: WorkspaceModule[] | undefined = filterByActions
+    ? ([
+      ...(hasAny('work.read') ? (['lojas'] as const) : []),
+      ...(hasAny('fabrico.read') ? (['fabrico'] as const) : []),
+      ...(hasAny('library.read') ? (['biblioteca'] as const) : []),
+      ...(hasAny('production.read') ? (['producao'] as const) : []),
+    ])
+    : undefined;
+  const allowedFutureAreas = filterByActions
+    ? new Set([
+      ...(hasAny('work.read') ? ['inicio'] : []),
+      ...(hasAny('logistics.manage') || hasAny('shipments.record') ? ['logistica'] : []),
+      ...(hasAny('installation.record') ? ['instalacao'] : []),
+    ])
+    : undefined;
+  const page = workspacePage(hash);
+  const parsedModule = operationalModule(hash);
+  const module: WorkspaceModule = !hash && allowedModules && allowedModules.length > 0 && !allowedModules.includes(parsedModule)
+    ? allowedModules[0] : parsedModule;
+  const moduleAllowed = !allowedModules || allowedModules.length === 0 || allowedModules.includes(module);
+  const activeModule = !page || page.kind === 'import-preview' || (
+    page.kind === 'future' && !['inicio', 'logistica', 'instalacao'].includes(page.area)
+  ) ? module : undefined;
 
   const refreshSettings = useCallback(() => { void platformRef.current?.poll(true); }, []);
 
@@ -259,9 +299,12 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     const platform = createPlatform(identity, onLogout);
     platformRef.current = platform;
     if (!legacyView) return () => { platform.close(); platformRef.current = null; };
+    const workflowActions = identity.profile_actions
+      ? [...new Set([...identity.profile_actions, ...(identity.scoped_actions ?? [])])]
+      : undefined;
     const workflow = mountWorkflows({
-      platform, canWrite: identity.can_write_articles, actions: identity.profile_actions, myId: identity.user.id,
-      auditedShipments: identity.can_write_articles && !identity.is_superadmin,
+      platform, canWrite: canWriteWorkflow, actions: workflowActions, myId: identity.user.id,
+      auditedShipments,
       showContent(markup) {
         const content = renderMarkup(markup);
         flushSync(() => setView(previous => ({ revision: previous.revision + 1, content })));
@@ -277,7 +320,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
       workflow.close();
       delete diagnostic.lacosteTrial;
     };
-  }, [identity, legacyView, onLogout, showMarks]);
+  }, [auditedShipments, canWriteWorkflow, identity, legacyView, onLogout, showMarks]);
 
   useEffect(() => {
     if (initialIdentity.profile_actions === undefined) return;
@@ -290,7 +333,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         setIdentity(current => current.is_superadmin === next.is_superadmin
           && current.can_write_articles === next.can_write_articles
           && current.access_pending === next.access_pending
-          && current.profile_actions?.join() === next.profile_actions?.join() ? current : next);
+          && current.profile_actions?.join() === next.profile_actions?.join()
+          && current.scoped_actions?.join() === next.scoped_actions?.join() ? current : next);
         if (!next.is_superadmin) setBackupPlatform(null);
       } catch (error) {
         if (!controller.signal.aborted && error instanceof ApiError && error.status === 401) onLogout();
@@ -335,29 +379,38 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   let content: ReactNode;
   let pageTitle = modulePageTitles[module];
   if (!page) {
-    content = <>
-      <ModuleSectionLinks module={module} />
-      {legacyView ? <Fragment key={view.revision}>{view.content}</Fragment>
-        : <PilotWorkspace module={module} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
-    </>;
+    if (!moduleAllowed) {
+      pageTitle = 'Acesso reservado';
+      content = <WorkspacePageFrame title="Acesso reservado">
+        <p>Esta página requer permissões adicionais.</p>
+        {allowedModules && allowedModules[0] && <a className="workspace-back" href={'#' + allowedModules[0]}>Voltar ao módulo</a>}
+      </WorkspacePageFrame>;
+    } else {
+      content = <>
+        <ModuleSectionLinks module={module} />
+        {legacyView ? <Fragment key={view.revision}>{view.content}</Fragment>
+          : <PilotWorkspace module={module} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
+      </>;
+    }
   } else if (page.kind === 'future') {
     pageTitle = futurePageTitles[page.area];
     content = page.area === 'lojas-zonas' && legacyView
-      ? <ProjectZonesPage canWrite={identity.can_write_articles || identity.is_superadmin} refresh={refreshSettings} />
+      ? <ProjectZonesPage canWrite={identity.is_superadmin || hasGlobal('projects.zones') || hasGlobal('projects.edit') || (initialIdentity.profile_actions === undefined && identity.can_write_articles)} refresh={refreshSettings} />
       : <FutureWorkspacePage area={page.area} />;
-  } else if (page.kind === 'import-preview' ? identity.can_write_articles
+  } else if (page.kind === 'import-preview' ? canPreviewImport
     : page.kind === 'settings' ? canManageSettings : identity.is_superadmin) {
     pageTitle = page.kind === 'admin' ? 'Administração'
       : page.kind === 'settings' ? 'Definições'
       : 'Assistente de importação';
     content = page.kind === 'admin' ? <AdminPage section={page.section} />
-      : page.kind === 'settings' ? <SettingsPage section={page.section} refresh={refreshSettings} />
+      : page.kind === 'settings' ? <SettingsPage section={page.section} refresh={refreshSettings}
+          canRouting={canRouting} canProjectTypes={canProjectTypes} canCustomers={canCustomers} />
       : <ImportWizardPreview />;
   } else {
     pageTitle = 'Acesso reservado';
     content = <WorkspacePageFrame title="Acesso reservado">
       <p>Esta página requer permissões adicionais.</p>
-      <a className="workspace-back" href={'#' + module}>Voltar ao módulo</a>
+      <a className="workspace-back" href={'#' + (allowedModules?.[0] ?? module)}>Voltar ao módulo</a>
     </WorkspacePageFrame>;
   }
 
@@ -376,9 +429,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <SidebarIcon expanded={navigationExpanded} />
         </button>
         <nav id="workspace-modules" aria-label="Navegação principal">
-          <ModuleLinks activeModule={activeModule} hash={hash} canPreviewImport={identity.can_write_articles} expanded={navigationExpanded} />
+          <ModuleLinks activeModule={activeModule} allowedModules={allowedModules} hash={hash} canPreviewImport={canPreviewImport} expanded={navigationExpanded} />
         </nav>
-        <FutureLinks hash={hash} />
+        <FutureLinks hash={hash} allowedAreas={allowedFutureAreas} />
         <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
           canManageSettings={canManageSettings} activePage={page?.kind}
           openData={openData} endSession={() => void endSession()} />
@@ -400,7 +453,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
       </div></header>
       <nav className="bnav" aria-label="Navegação principal">
-        <ModuleLinks activeModule={activeModule} mobile />
+        <ModuleLinks activeModule={activeModule} allowedModules={allowedModules} mobile />
       </nav>
       <main id="main">
         {logoutError && <p role="alert">Não foi possível terminar sessão. Tente novamente.</p>}
@@ -423,9 +476,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <SidebarIcon expanded />
         </button>
         <nav aria-label="Navegação lateral">
-          <ModuleLinks activeModule={activeModule} hash={hash} canPreviewImport={identity.can_write_articles} expanded onSelect={closeMobileMenu} />
+          <ModuleLinks activeModule={activeModule} allowedModules={allowedModules} hash={hash} canPreviewImport={canPreviewImport} expanded onSelect={closeMobileMenu} />
         </nav>
-        <FutureLinks hash={hash} onSelect={closeMobileMenu} />
+        <FutureLinks hash={hash} allowedAreas={allowedFutureAreas} onSelect={closeMobileMenu} />
         <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
           canManageSettings={canManageSettings}
           activePage={page?.kind} onSelect={closeMobileMenu}

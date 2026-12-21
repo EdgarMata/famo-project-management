@@ -605,9 +605,11 @@ tbody tr:last-child td{border-bottom:none}
 .access-tabs { margin-block: .85rem; }
 .access-tabs [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .permissions-panel > .tw { overflow-x: auto; }
-.permissions-matrix { width: 100%; min-width: 43rem; table-layout: fixed; }
-.permissions-matrix thead { position: sticky; top: 0; z-index: 1; }
-.permissions-matrix thead th:first-child { width: 36%; }
+.permissions-matrix { width: 100%; min-width: 66rem; table-layout: fixed; }
+.permissions-matrix thead { position: sticky; top: 0; z-index: 2; }
+.permissions-matrix thead th:first-child { width: 26%; left: 0; z-index: 3; }
+.permissions-matrix tbody th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.permissions-matrix tbody tr:first-child th { position: sticky; left: 0; z-index: 1; }
 .workspace-page .permissions-matrix th { overflow-wrap: normal; }
 .permissions-matrix tbody td { padding-block: 0; }
 .permissions-matrix th { text-align: left; }

@@ -18,7 +18,8 @@ from app.db.session import get_db_session
 from app.modules.catalog.models import Blob, Document
 from app.modules.catalog.storage import MAX_DRAWING_BYTES, collect_unused_files, drawing_media_type, write_asset
 from app.modules.identity.dependencies import (
-    get_access, get_app_settings, get_current_user, require_csrf, require_routing_manager, require_superadmin,
+    get_access, get_app_settings, get_current_user, require_csrf, require_customer_manager,
+    require_project_type_manager, require_superadmin,
 )
 from app.modules.identity.permissions import Access, forbidden
 from app.modules.lacoste import service
@@ -33,14 +34,14 @@ router = APIRouter(prefix="/lacoste", tags=["Lacoste"], dependencies=[Depends(ge
 backup_only = [Depends(require_superadmin), Depends(require_csrf)]
 
 
-def require_legacy_editor(access: Access = Depends(get_access)) -> Access:
-    if not access.global_action("technical.edit"):
+def require_drawing_manager(access: Access = Depends(get_access)) -> Access:
+    if not (access.global_action("drawings.manage") or access.global_action("technical.edit")):
         raise forbidden()
     return access
 
 
 def require_legacy_read(access: Access = Depends(get_access)) -> Access:
-    if not access.global_action("work.read"):
+    if not any(access.global_action(a) for a in ("work.read", "library.read", "fabrico.read", "production.read")):
         raise forbidden()
     return access
 
@@ -94,13 +95,13 @@ def backup_snapshot(response: Response, db: Session = Depends(get_db_session)) -
     }
 
 
-@router.get("/project-types", dependencies=[Depends(require_routing_manager)])
+@router.get("/project-types", dependencies=[Depends(require_project_type_manager)])
 def get_project_types(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     return type_snapshot(db)
 
 
-@router.put("/project-types", dependencies=[Depends(require_csrf), Depends(require_routing_manager)])
+@router.put("/project-types", dependencies=[Depends(require_csrf), Depends(require_project_type_manager)])
 def update_project_types(payload: ProjectTypeUpdate, response: Response,
                          db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
@@ -108,13 +109,13 @@ def update_project_types(payload: ProjectTypeUpdate, response: Response,
     return save_types(db, payload)
 
 
-@router.get("/customers", dependencies=[Depends(require_routing_manager)])
+@router.get("/customers", dependencies=[Depends(require_customer_manager)])
 def get_customers(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     return customer_snapshot(db)
 
 
-@router.put("/customers", dependencies=[Depends(require_csrf), Depends(require_routing_manager)])
+@router.put("/customers", dependencies=[Depends(require_csrf), Depends(require_customer_manager)])
 def update_customers(payload: CustomerUpdate, response: Response,
                      db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
@@ -124,7 +125,7 @@ def update_customers(payload: CustomerUpdate, response: Response,
 
 @router.get("/cut-export")
 def authorize_cut_export(access: Access = Depends(get_access)) -> Response:
-    if not access.global_action("work.read") or not access.global_action("cut.export"):
+    if not access.global_action("work.read") or not access.any_action("cut.export"):
         raise forbidden()
     return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
@@ -144,14 +145,56 @@ def profiles(payload: ProfileInput, db: Session = Depends(get_db_session)) -> di
     return {key: known[key] for key in payload.ids if key in known}
 
 
+def _check_shop_write(db: Session, access: Access, key: str, data: dict) -> None:
+    existing = db.get(OperationalRecord, ("lojas", check_id(key)))
+    if existing is None:
+        if not access.global_action("projects.edit"):
+            raise forbidden()
+        return
+    prev = existing.data or {}
+    if prev.get("estado") != data.get("estado") and not (
+        access.global_action("projects.state")
+        or access.scoped("projects.state", key, pole=access.poles.get(key))
+        or access.global_action("projects.edit")
+    ):
+        raise forbidden()
+    if (prev.get("zonas") or []) != (data.get("zonas") or []) and not (
+        access.global_action("projects.zones") or access.global_action("projects.edit")
+    ):
+        raise forbidden()
+    if ((prev.get("itens") or []) != (data.get("itens") or [])
+            or (prev.get("emFalta") or []) != (data.get("emFalta") or [])) and not (
+        access.global_action("projects.items") or access.global_action("projects.edit")
+    ):
+        raise forbidden()
+    meta_keys = (set(prev.keys()) | set(data.keys())) - {"estado", "zonas", "itens", "emFalta", "atualizadoEm"}
+    if any(prev.get(field) != data.get(field) for field in meta_keys) and not access.global_action("projects.edit"):
+        raise forbidden()
+
+
 @router.put("/docs/{collection}/{key}", status_code=204, dependencies=[Depends(require_csrf)])
 def save_record(collection: Collection, key: str, data: dict, require_project_type: bool = False,
                 db: Session = Depends(get_db_session), settings: Settings = Depends(get_app_settings),
                 access: Access = Depends(get_access)) -> Response:
-    action = "marks.record" if collection == "picagens" else "technical.edit"
-    if not access.global_action(action) or (collection == "picagens" and not access.user.is_superadmin):
-        raise forbidden()
+    if collection == "picagens":
+        if not access.global_action("marks.record") or not access.user.is_superadmin:
+            raise forbidden()
+    elif collection == "envios":
+        action = "shipments.annul" if data.get("tipo") == "anulacao" else "shipments.record"
+        if not access.any_action(action):
+            raise forbidden()
+    elif collection == "artigos":
+        if not any(access.global_action(a) for a in ("technical.edit", "library.bom", "library.import", "drawings.manage")):
+            raise forbidden()
+    else:
+        if not (
+            access.any_action("projects.state")
+            or any(access.global_action(a) for a in ("projects.edit", "projects.zones", "projects.items"))
+        ):
+            raise forbidden()
     service.lock_workspace(db)
+    if collection == "lojas":
+        _check_shop_write(db, access, key, data)
     record = RecordInput(collection=collection, id=key, data=data)
     project = data.get("lojaId")
     shop = db.get(OperationalRecord, ("lojas", project)) if isinstance(project, str) else None
@@ -169,13 +212,20 @@ def save_record(collection: Collection, key: str, data: dict, require_project_ty
 @router.delete("/docs/{collection}/{key}", status_code=204, dependencies=[Depends(require_csrf)])
 def remove_record(collection: Collection, key: str,
                   db: Session = Depends(get_db_session), settings: Settings = Depends(get_app_settings),
-                  access: Access = Depends(require_legacy_editor)) -> Response:
+                  access: Access = Depends(get_access)) -> Response:
+    if collection == "lojas":
+        if not access.global_action("projects.delete"):
+            raise forbidden()
+    elif collection == "artigos":
+        if not access.global_action("technical.edit"):
+            raise forbidden()
+    else:
+        if not access.user.is_superadmin:
+            raise forbidden()
     service.lock_workspace(db)
     if collection == "lojas" and (key in access.poles or key in access.routing.assignments):
         raise forbidden()
     protect_scoped_records(db, access, [RecordInput(collection=collection, id=key, data={})])
-    if collection in {"picagens", "envios"} and not access.user.is_superadmin:
-        raise forbidden()
     service.delete_record(db, collection, check_id(key), Path(settings.document_storage_path))
     return Response(status_code=204)
 
@@ -217,7 +267,7 @@ def _store_upload(db: Session, root: Path, key: str, filename: str, content: byt
 
 
 @router.put("/backup/assets/{key}", dependencies=backup_only)
-@router.put("/assets/{key}", dependencies=[Depends(require_legacy_editor), Depends(require_csrf)])
+@router.put("/assets/{key}", dependencies=[Depends(require_drawing_manager), Depends(require_csrf)])
 async def upload_asset(key: str, request: Request, x_file_name: str = Header(default="Desenho", max_length=4096),
                        db: Session = Depends(get_db_session), settings: Settings = Depends(get_app_settings)) -> dict:
     check_id(key)
@@ -261,7 +311,7 @@ def asset_response(key: str, db: Session, settings: Settings, access: Access | N
     )
 
 
-@router.delete("/assets/{key}", status_code=204, dependencies=[Depends(require_legacy_editor), Depends(require_csrf)])
+@router.delete("/assets/{key}", status_code=204, dependencies=[Depends(require_drawing_manager), Depends(require_csrf)])
 def remove_asset(key: str, db: Session = Depends(get_db_session),
                  settings: Settings = Depends(get_app_settings)) -> Response:
     service.lock_workspace(db)
