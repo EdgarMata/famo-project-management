@@ -1,5 +1,6 @@
 """Application administration routes reserved to explicitly provisioned superadmins."""
 
+import secrets
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -12,7 +13,7 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.identity import access_admin, lifecycle
-from app.modules.identity.permissions import Assignment, assignment_list
+from app.modules.identity.permissions import Assignment, RoleAssignment, assignment_list
 from app.modules.identity.dependencies import get_app_settings, require_csrf, require_superadmin
 from app.modules.identity.invitations import (
     InvitationResponse,
@@ -25,9 +26,9 @@ from app.modules.identity.invitations import (
 )
 from app.modules.identity.models import UserAccount, UserInvitation
 from app.modules.identity.password import PasswordPolicyError, validate_password_policy
-from app.modules.identity.permissions import RoleAssignment
 from app.modules.identity.schemas import AuthenticatedUserResponse
-from app.modules.identity.service import create_user
+from app.modules.identity.security import validate_display_name
+from app.modules.identity.service import create_user, revoke_user_sessions
 
 router = APIRouter(
     prefix="/admin", tags=["administration"], dependencies=[Depends(require_superadmin)]
@@ -51,6 +52,16 @@ class DirectUserRequest(InviteRequest):
 class AccountStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
     active: StrictBool
+
+
+class UserProfileUpdate(InviteRequest):
+    display_name: str = Field(max_length=120)
+    assignments: list[Assignment] = Field(max_length=200)
+
+
+class PasswordResetResponse(BaseModel):
+    user: AdminUserResponse
+    temporary_password: str
 
 
 def describe_user(db: Session, user: UserAccount, actor: UserAccount) -> AdminUserResponse:
@@ -130,6 +141,70 @@ def save_user_access(user_id: UUID, payload: access_admin.UserAccessUpdate, requ
     response.headers["Cache-Control"] = "private, no-store"
     target = access_admin.update_user_access(db, actor, user_id, payload, request.state.correlation_id)
     return describe_user(db, target, actor)
+
+
+@router.put("/users/{user_id}", response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])
+def update_user(user_id: UUID, payload: UserProfileUpdate, request: Request, response: Response,
+                actor: UserAccount = Depends(require_superadmin),
+                db: Session = Depends(get_db_session)) -> AdminUserResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    target = lifecycle.lock_target(db, actor, user_id)
+    try:
+        display_name = validate_display_name(payload.display_name)
+    except ValueError as exc:
+        raise AppError(status_code=422, code="invalid_display_name", message=str(exc)) from exc
+
+    lock_email(db, payload.email)
+    reject_registered_email(db, payload.email, exclude_user_id=target.id)
+    invitation = db.scalar(
+        select(UserInvitation).where(UserInvitation.email == payload.email).with_for_update()
+    )
+    if invitation is not None and describe_invitation(invitation).status == "pending":
+        raise AppError(status_code=409, code="invitation_pending",
+                       message="Já existe um convite pendente para este e-mail.")
+
+    profile_changed = target.display_name != display_name or target.email != payload.email
+    assignments_changed = access_admin.replace_user_assignments(db, target, payload.assignments)
+    target.display_name = display_name
+    target.email = payload.email
+    if profile_changed or assignments_changed:
+        lifecycle.audit(db, actor, target, "update_profile", request.state.correlation_id)
+    db.commit()
+    return describe_user(db, target, actor)
+
+
+@router.post(
+    "/users/{user_id}/password-reset",
+    response_model=PasswordResetResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def reset_user_password(user_id: UUID, request: Request, response: Response,
+                        actor: UserAccount = Depends(require_superadmin),
+                        db: Session = Depends(get_db_session)) -> PasswordResetResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Pragma"] = "no-cache"
+    target = lifecycle.lock_target(db, actor, user_id)
+    temporary_password = secrets.token_urlsafe(48)
+    password_service = request.app.state.password_service
+    try:
+        target.password_hash = password_service.hash_password(
+            temporary_password,
+            username=target.email or target.username,
+        )
+    except PasswordPolicyError as exc:
+        raise AppError(
+            status_code=500,
+            code="password_reset_failed",
+            message="Não foi possível gerar uma palavra-passe temporária.",
+        ) from exc
+    target.must_change_password = True
+    revoke_user_sessions(db, user_id=target.id)
+    lifecycle.audit(db, actor, target, "password_reset", request.state.correlation_id)
+    db.commit()
+    return PasswordResetResponse(
+        user=describe_user(db, target, actor),
+        temporary_password=temporary_password,
+    )
 
 
 @router.patch("/users/{user_id}/status", response_model=AdminUserResponse, dependencies=[Depends(require_csrf)])

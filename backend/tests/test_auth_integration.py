@@ -2143,6 +2143,164 @@ def test_admin_lifecycle_sessions_history_and_csrf(auth_engine: Engine, auth_set
         assert all(event.actor_id == root.id for event in events)
 
 
+def test_admin_user_profile_update_preserves_identity_and_access(
+    auth_engine: Engine, auth_settings: Settings,
+) -> None:
+    root_password, admin_password, worker_password = (uuid4().hex for _ in range(3))
+    root = _seed_user(auth_engine, auth_settings, username="root.user-edit", password=root_password, is_superadmin=True)
+    operational = _seed_user(auth_engine, auth_settings, username="admin.user-edit", password=admin_password)
+    worker = _seed_user(auth_engine, auth_settings, username="worker.user-edit", password=worker_password)
+    duplicate = _seed_user(auth_engine, auth_settings, username="duplicate.user-edit")
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        worker_record = db.get(UserAccount, worker.id)
+        worker_record.email = "worker@example.test"
+        worker_record.created_by = root.id
+        original_hash = worker_record.password_hash
+        db.get(UserAccount, duplicate.id).email = "taken@example.test"
+
+    app = create_app(auth_settings)
+    owner, admin, existing_session = (TestClient(app) for _ in range(3))
+    assert _invitation_login(owner, root.username, root_password).status_code == 200
+    assert _invitation_login(admin, operational.username, admin_password).status_code == 200
+    assert _invitation_login(existing_session, worker.username, worker_password).status_code == 200
+    old_session_token = existing_session.cookies.get("famo_session")
+    base = "/api/v1/admin/users"
+    url = f"{base}/{worker.id}"
+    headers = _invitation_headers(owner)
+    initial_assignments = [
+        {"role": role, "project": "", "pole": "", "sector": ""}
+        for role in ("manager", "technical")
+    ]
+    assert owner.put(f"{url}/access", headers=headers,
+                     json={"assignments": initial_assignments}).status_code == 200
+    before = next(row for row in owner.get(base).json() if row["id"] == str(worker.id))
+
+    update = {
+        "display_name": "  Operador Atualizado  ",
+        "email": "  Novo.Utilizador@Example.Test ",
+        "assignments": initial_assignments,
+    }
+    assert owner.put(url, json=update).status_code == 403
+    assert admin.put(url, headers=_invitation_headers(admin), json=update).status_code == 403
+    assert owner.put(url, headers=headers, json={**update, "email": "inválido"}).status_code == 422
+    assert owner.put(url, headers=headers, json={**update, "email": "taken@example.test"}).status_code == 409
+    assert owner.put(f"{base}/{root.id}", headers=headers,
+                     json={"display_name": "Root", "email": "root@example.test", "assignments": []}).status_code == 409
+
+    saved = owner.put(url, headers=headers, json=update)
+    assert saved.status_code == 200
+    result = saved.json()
+    assert result["id"] == str(worker.id)
+    assert result["username"] == worker.username
+    assert result["display_name"] == "Operador Atualizado"
+    assert result["email"] == "novo.utilizador@example.test"
+    assert result["created_by"] == str(root.id)
+    assert result["created_at"] == before["created_at"]
+    assert {row["role"] for row in result["assignments"]} == {"manager", "technical"}
+    assert existing_session.cookies.get("famo_session") == old_session_token
+    assert existing_session.get("/api/v1/auth/me").json()["user"]["display_name"] == "Operador Atualizado"
+    assert _invitation_login(TestClient(app), worker.username, worker_password).status_code == 200
+
+    changed_access = [
+        {"role": role, "project": "", "pole": "", "sector": ""}
+        for role in ("installation", "viewer")
+    ]
+    access_update = owner.put(url, headers=headers, json={
+        "display_name": result["display_name"],
+        "email": result["email"],
+        "assignments": changed_access,
+    })
+    assert access_update.status_code == 200
+    assert {row["role"] for row in access_update.json()["assignments"]} == {"installation", "viewer"}
+
+    with create_session_factory(auth_engine)() as db:
+        preserved = db.get(UserAccount, worker.id)
+        assert preserved is not None
+        assert preserved.username == worker.username and preserved.created_by == root.id
+        assert preserved.password_hash == original_hash
+        event = db.scalars(select(AuditEvent).where(
+            AuditEvent.entity_id == worker.id, AuditEvent.action == "update_profile",
+        )).one()
+        assert event.actor_id == root.id and event.correlation_id == saved.headers["X-Correlation-ID"]
+
+
+def test_admin_password_reset_revokes_sessions_and_requires_new_password(
+    auth_engine: Engine, auth_settings: Settings,
+) -> None:
+    root_password, admin_password, old_password, new_password = (uuid4().hex for _ in range(4))
+    root = _seed_user(auth_engine, auth_settings, username="root.password-reset", password=root_password, is_superadmin=True)
+    operational = _seed_user(auth_engine, auth_settings, username="admin.password-reset", password=admin_password)
+    worker = _seed_user(auth_engine, auth_settings, username="worker.password-reset", password=old_password)
+    app = create_app(auth_settings)
+    owner, admin, first_session, second_session = (TestClient(app) for _ in range(4))
+    assert _invitation_login(owner, root.username, root_password).status_code == 200
+    assert _invitation_login(admin, operational.username, admin_password).status_code == 200
+    assert _invitation_login(first_session, worker.username, old_password).status_code == 200
+    assert _invitation_login(second_session, worker.username, old_password).status_code == 200
+
+    base = f"/api/v1/admin/users/{worker.id}/password-reset"
+    headers = _invitation_headers(owner)
+    assert owner.post(base).status_code == 403
+    assert admin.post(base, headers=_invitation_headers(admin)).status_code == 403
+    assert owner.post(f"/api/v1/admin/users/{root.id}/password-reset", headers=headers).status_code == 409
+
+    reset = owner.post(base, headers=headers)
+    assert reset.status_code == 200
+    assert reset.headers["Cache-Control"] == "private, no-store"
+    temporary_password = reset.json()["temporary_password"]
+    assert len(temporary_password) >= 32 and temporary_password != old_password
+    assert reset.json()["user"]["must_change_password"] is True
+    assert "password_hash" not in reset.text
+    assert first_session.get("/api/v1/auth/me").status_code == 401
+    assert second_session.get("/api/v1/auth/me").status_code == 401
+    assert _invitation_login(TestClient(app), worker.username, old_password).status_code == 401
+
+    temporary_session = TestClient(app)
+    temporary_login = _invitation_login(temporary_session, worker.username, temporary_password)
+    assert temporary_login.status_code == 200
+    assert temporary_login.json()["must_change_password"] is True
+    for path in ("/api/v1/articles", "/api/v1/lacoste/snapshot", "/api/v1/admin/users"):
+        assert temporary_session.get(path).status_code == 403
+    assert temporary_session.post(
+        "/api/v1/auth/change-password",
+        headers=_invitation_headers(temporary_session),
+        json={"password": temporary_password, "password_confirmation": temporary_password},
+    ).status_code == 422
+    old_temporary_session = temporary_session.cookies.get("famo_session")
+    changed = temporary_session.post(
+        "/api/v1/auth/change-password",
+        headers=_invitation_headers(temporary_session),
+        json={"password": new_password, "password_confirmation": new_password},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["must_change_password"] is False
+    assert temporary_session.cookies.get("famo_session") != old_temporary_session
+    assert _invitation_login(TestClient(app), worker.username, temporary_password).status_code == 401
+    assert _invitation_login(TestClient(app), worker.username, new_password).status_code == 200
+
+    second_reset = owner.post(base, headers=headers)
+    assert second_reset.status_code == 200
+    next_temporary_password = second_reset.json()["temporary_password"]
+    assert next_temporary_password != temporary_password
+    assert temporary_session.get("/api/v1/auth/me").status_code == 401
+    assert _invitation_login(TestClient(app), worker.username, new_password).status_code == 401
+    next_session = TestClient(app)
+    next_login = _invitation_login(next_session, worker.username, next_temporary_password)
+    assert next_login.status_code == 200 and next_login.json()["must_change_password"] is True
+
+    with create_session_factory(auth_engine)() as db:
+        sessions = list(db.scalars(select(AuthSession).where(AuthSession.user_id == worker.id)))
+        live_session_id = UUID(next_login.json()["session"]["id"])
+        assert all(session.revoked_at is not None for session in sessions if session.id != live_session_id)
+        assert db.get(AuthSession, live_session_id).revoked_at is None
+        events = db.scalars(select(AuditEvent).where(
+            AuditEvent.entity_id == worker.id, AuditEvent.action == "password_reset",
+        ).order_by(AuditEvent.occurred_at)).all()
+        assert len(events) == 2 and all(event.actor_id == root.id for event in events)
+        assert events[0].correlation_id == reset.headers["X-Correlation-ID"]
+        assert events[1].correlation_id == second_reset.headers["X-Correlation-ID"]
+
+
 def test_delete_unused_account_and_preserve_authorship(auth_engine: Engine, auth_settings: Settings) -> None:
     password = uuid4().hex
     root = _seed_user(auth_engine, auth_settings, username="root.delete", password=password, is_superadmin=True)

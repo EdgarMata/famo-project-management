@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { vi, expect, it } from 'vitest';
 
 import {
-  loadMatrix, loadProjectOptions, saveMatrix, saveUserAccess,
+  loadMatrix, loadProjectOptions, resetAdminUserPassword, saveMatrix, updateAdminUser,
   type AdminUser, type Matrix,
 } from '../catalogue/api';
 import { PermissionsPanel, UsersPanel } from './AccessAdmin';
@@ -11,8 +11,9 @@ import { PermissionsPanel, UsersPanel } from './AccessAdmin';
 vi.mock('../catalogue/api', () => ({
   loadMatrix: vi.fn(),
   loadProjectOptions: vi.fn(),
+  resetAdminUserPassword: vi.fn(),
   saveMatrix: vi.fn(),
-  saveUserAccess: vi.fn(),
+  updateAdminUser: vi.fn(),
 }));
 
 it('edita a matriz de 9 perfis pelo teclado, cancela o rascunho e apresenta o histórico guardado', async () => {
@@ -107,7 +108,7 @@ it('não apresenta restrição por projeto na atribuição de perfis, mantendo p
     deletion_blocked_reason: null,
     assignments: [{ role: 'technical', project: '', pole: '', sector: '' }],
   };
-  vi.mocked(saveUserAccess).mockResolvedValue({
+  vi.mocked(updateAdminUser).mockResolvedValue({
     ...target,
     assignments: [{ role: 'operator', project: '', pole: 'polo-2', sector: 'corte' }],
   });
@@ -115,8 +116,8 @@ it('não apresenta restrição por projeto na atribuição de perfis, mantendo p
   const onSave = vi.fn();
   render(<UsersPanel users={[target]} onSave={onSave} onDelete={vi.fn()} />);
 
-  await user.click(await screen.findByRole('button', { name: 'Editar acessos de tecnico@example.test' }));
-  const form = screen.getByRole('form', { name: 'Editar acessos' });
+  await user.click(await screen.findByRole('button', { name: 'Editar utilizador de tecnico@example.test' }));
+  const form = screen.getByRole('form', { name: 'Editar utilizador' });
   expect(within(form).queryByLabelText('Projeto')).not.toBeInTheDocument();
   expect(within(form).getByText(/Todos os projetos/)).toBeVisible();
 
@@ -126,8 +127,74 @@ it('não apresenta restrição por projeto na atribuição de perfis, mantendo p
   await user.selectOptions(within(form).getByLabelText('Setor'), 'corte');
   await user.click(within(form).getByRole('button', { name: 'Guardar' }));
 
-  expect(saveUserAccess).toHaveBeenCalledWith('u-1', {
+  expect(updateAdminUser).toHaveBeenCalledWith('u-1', {
+    display_name: 'Técnico Teste',
+    email: 'tecnico@example.test',
     assignments: [{ role: 'operator', project: '', pole: 'polo-2', sector: 'corte' }],
   });
   expect(onSave).toHaveBeenCalled();
+});
+
+it('edita nome e e-mail sem alterar os perfis existentes', async () => {
+  const target: AdminUser = {
+    id: 'u-2',
+    username: 'gestor.teste',
+    email: 'gestor@example.test',
+    display_name: 'Gestor Teste',
+    active: true,
+    is_superadmin: false,
+    is_current: false,
+    deletion_blocked_reason: null,
+    assignments: [{ role: 'manager', project: '', pole: '', sector: '' }],
+  };
+  vi.mocked(updateAdminUser).mockResolvedValue(target);
+  const user = userEvent.setup();
+  render(<UsersPanel users={[target]} onSave={vi.fn()} onDelete={vi.fn()} />);
+
+  await user.click(await screen.findByRole('button', { name: 'Editar utilizador de gestor@example.test' }));
+  const form = screen.getByRole('form', { name: 'Editar utilizador' });
+  await user.clear(within(form).getByLabelText('Nome de apresentação'));
+  await user.type(within(form).getByLabelText('Nome de apresentação'), 'Gestor Atualizado');
+  await user.clear(within(form).getByLabelText('E-mail'));
+  await user.type(within(form).getByLabelText('E-mail'), 'novo.gestor@example.test');
+  await user.click(within(form).getByRole('button', { name: 'Guardar alterações' }));
+
+  expect(updateAdminUser).toHaveBeenCalledWith('u-2', {
+    display_name: 'Gestor Atualizado',
+    email: 'novo.gestor@example.test',
+    assignments: [{ role: 'manager', project: '', pole: '', sector: '' }],
+  });
+});
+
+it('exige confirmação para repor palavra-passe e apresenta a temporária uma única vez', async () => {
+  const target: AdminUser = {
+    id: 'u-3',
+    username: 'operador.teste',
+    email: 'operador@example.test',
+    display_name: 'Operador Teste',
+    active: true,
+    is_superadmin: false,
+    is_current: false,
+    deletion_blocked_reason: null,
+    assignments: [{ role: 'operator', project: '', pole: 'polo-1', sector: 'corte' }],
+  };
+  vi.mocked(resetAdminUserPassword).mockResolvedValue({
+    user: { ...target },
+    temporary_password: 'password-temporaria-sintetica',
+  });
+  const user = userEvent.setup();
+  render(<UsersPanel users={[target]} onSave={vi.fn()} onDelete={vi.fn()} />);
+
+  await user.click(await screen.findByRole('button', { name: 'Editar utilizador de operador@example.test' }));
+  const form = screen.getByRole('form', { name: 'Editar utilizador' });
+  await user.click(within(form).getByRole('button', { name: 'Repor palavra-passe' }));
+  expect(within(form).getByRole('alertdialog', { name: 'Repor palavra-passe?' })).toBeVisible();
+  expect(resetAdminUserPassword).not.toHaveBeenCalled();
+  await user.click(within(form).getByRole('button', { name: 'Confirmar reposição' }));
+
+  expect(resetAdminUserPassword).toHaveBeenCalledWith('u-3');
+  expect(await within(form).findByLabelText('Palavra-passe temporária')).toHaveTextContent(
+    'password-temporaria-sintetica',
+  );
+  expect(updateAdminUser).not.toHaveBeenCalled();
 });

@@ -70,8 +70,16 @@ def lock_email(db: Session, email: str) -> None:
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email, 160014))"), {"email": email})
 
 
-def reject_registered_email(db: Session, email: str) -> None:
-    if db.scalar(select(UserAccount.id).where(UserAccount.email == email)) is not None:
+def reject_registered_email(
+    db: Session,
+    email: str,
+    *,
+    exclude_user_id: UUID | None = None,
+) -> None:
+    query = select(UserAccount.id).where(UserAccount.email == email)
+    if exclude_user_id is not None:
+        query = query.where(UserAccount.id != exclude_user_id)
+    if db.scalar(query) is not None:
         raise AppError(status_code=409, code="email_taken", message="Já existe uma conta para este e-mail.")
 
 

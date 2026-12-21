@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 
 import {
   type AdminUser, type Assignment, type Matrix, type ProjectOptions, type Role,
-  deleteUser, setUserActive, loadMatrix, loadProjectOptions, saveMatrix, saveProjectPole, saveUserAccess,
+  deleteUser, resetAdminUserPassword, setUserActive, loadMatrix, loadProjectOptions, saveMatrix,
+  saveProjectPole, updateAdminUser,
 } from '../catalogue/api';
 import { AdminConfirmation } from './AdminConfirmation';
 
@@ -117,7 +118,6 @@ export function UsersPanel({ users, onSave, onDelete }: {
 }) {
   const [options, setOptions] = useState<ProjectOptions>();
   const [selected, setSelected] = useState<AdminUser>();
-  const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [pending, setPending] = useState<{ user: AdminUser; action: AccountAction }>();
   const [project, setProject] = useState('');
   const [pole, setPole] = useState('');
@@ -134,11 +134,7 @@ export function UsersPanel({ users, onSave, onDelete }: {
   }, []);
 
   function edit(user: AdminUser) {
-    setSelected(user); setAssignments(user.assignments ?? []); setError(''); setNotice('');
-  }
-
-  function change(index: number, patch: Partial<Assignment>) {
-    setAssignments(current => current.map((scope, row) => row === index ? { ...scope, ...patch } : scope));
+    setSelected(user); setError(''); setNotice('');
   }
 
   async function confirmAction() {
@@ -161,17 +157,6 @@ export function UsersPanel({ users, onSave, onDelete }: {
     finally { setBusy(false); setPending(undefined); }
   }
 
-  async function saveAccess(event: FormEvent) {
-    event.preventDefault();
-    if (!selected) return;
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const result = await saveUserAccess(selected.id, { assignments });
-      onSave(result); setSelected(undefined); setNotice('Acessos guardados.');
-    } catch (error) { setError(message(error)); }
-    finally { setBusy(false); }
-  }
-
   async function savePole(event: FormEvent) {
     event.preventDefault();
     setBusy(true); setError(''); setNotice('');
@@ -191,47 +176,10 @@ export function UsersPanel({ users, onSave, onDelete }: {
         : pending.action === 'Desativar' ? 'Todas as sessões serão terminadas e a pessoa deixará de poder entrar.'
         : 'A pessoa terá de iniciar uma nova sessão para voltar a entrar.'}
     </AdminConfirmation>}
-    {selected && <form className="access-editor" aria-label="Editar acessos" onSubmit={saveAccess}>
-      <h3>Acessos de {selected.display_name}</h3>
-      {assignments.map((scope, index) => <fieldset key={index} disabled={busy} className="access-assignment">
-        <legend>Atribuição {index + 1}</legend>
-        <label>Perfil<select className="in" aria-label="Perfil" value={scope.role} onChange={event => change(index, emptyScope(event.currentTarget.value as Role))}>
-          {Object.entries(roles).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
-        </select></label>
-        {scope.role === 'superadmin' && <span>Acesso global protegido</span>}
-        {scope.role === 'admin' && <span>Todos os projetos, polos e setores</span>}
-        {unscopedRoles.has(scope.role) && <span>Todos os projetos (sem restrição de polo ou setor)</span>}
-        {scope.role === 'logistics' && <label>Polo<select className="in" aria-label="Polo" value={scope.pole}
-          onChange={event => change(index, { pole: event.currentTarget.value, sector: '' })}>
-          <option value="">Todos os polos</option>
-          {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
-          {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
-        </select></label>}
-        {(scope.role === 'production' || scope.role === 'operator') && <>
-          <label>Polo<select className="in" aria-label="Polo" value={scope.pole}
-            onChange={event => change(index, { pole: event.currentTarget.value, ...(!event.currentTarget.value && { sector: '' }) })}>
-            <option value="">{scope.role === 'production' ? 'Todos os polos' : 'Sem polo atribuído'}</option>
-            {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
-            {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
-          </select></label>
-          <label>Setor<select className="in" aria-label="Setor" required={scope.role === 'operator' && Boolean(scope.pole)}
-            disabled={!scope.pole} value={scope.sector} onChange={event => change(index, { sector: event.currentTarget.value })}>
-            <option value="">{scope.role === 'production' ? 'Todos no polo atribuído' : 'Sem setor atribuído'}</option>
-            {Object.entries(options?.sectors ?? {}).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-          </select></label>
-        </>}
-        <button className="btn sm" type="button" onClick={() => setAssignments(current => current.filter((_, row) => row !== index))}>
-          Remover
-        </button>
-      </fieldset>)}
-      <div className="bar access-controls">
-        <button type="button" className="btn" disabled={busy} onClick={() => setAssignments(current => [...current, emptyScope('operator')])}>
-          Adicionar perfil
-        </button>
-        <button className="btn pri" disabled={busy}>Guardar</button>
-        <button className="btn" type="button" disabled={busy} onClick={() => { setSelected(undefined); setError(''); }}>Cancelar</button>
-      </div>
-    </form>}
+    {selected && <UserEditDialog key={selected.id} user={selected} options={options}
+      onClose={() => setSelected(undefined)}
+      onSaved={user => { onSave(user); setSelected(undefined); setNotice('Utilizador atualizado.'); }}
+      onUserChanged={onSave} />}
     <div className="tw" tabIndex={0} role="region" aria-label="Lista de utilizadores">
       <table>
         <thead><tr><th>Utilizador</th><th>Nome</th><th>Perfis e âmbito</th><th>Estado</th><th>Ações</th></tr></thead>
@@ -249,7 +197,7 @@ export function UsersPanel({ users, onSave, onDelete }: {
           <td>{user.is_current ? 'Conta da sessão atual' :
             <div className="bar account-actions">
               <button className="btn sm" type="button" disabled={busy} onClick={() => edit(user)}
-                aria-label={`Editar acessos de ${user.email ?? user.username}`}>Editar acessos</button>
+                aria-label={`Editar utilizador de ${user.email ?? user.username}`}>Editar utilizador</button>
               <button className="btn sm" type="button" disabled={busy}
                 onClick={() => setPending({ user, action: user.active ? 'Desativar' : 'Reativar' })}>
                 {user.active ? 'Desativar' : 'Reativar'}
@@ -279,4 +227,154 @@ export function UsersPanel({ users, onSave, onDelete }: {
       </div>
     </form>
   </section>;
+}
+
+function UserEditDialog({ user, options, onClose, onSaved, onUserChanged }: {
+  user: AdminUser;
+  options?: ProjectOptions;
+  onClose: () => void;
+  onSaved: (user: AdminUser) => void;
+  onUserChanged: (user: AdminUser) => void;
+}) {
+  const panel = useRef<HTMLDialogElement>(null);
+  const [displayName, setDisplayName] = useState(user.display_name);
+  const [email, setEmail] = useState(user.email ?? '');
+  const [assignments, setAssignments] = useState(user.assignments ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+
+  useEffect(() => {
+    const dialog = panel.current;
+    const opener = document.activeElement;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      if (opener instanceof HTMLElement) {
+        const target = opener.isConnected ? opener : document.getElementById(opener.id);
+        target?.focus();
+      }
+    };
+  }, []);
+
+  const poles = [...new Set([
+    ...Object.keys(options?.poles ?? {}),
+    ...(options?.projects.map(item => item.pole).filter(Boolean) ?? []),
+  ])].sort();
+  const locked = busy || confirmReset || Boolean(temporaryPassword);
+
+  function change(index: number, patch: Partial<Assignment>) {
+    setAssignments(current => current.map((scope, row) => row === index ? { ...scope, ...patch } : scope));
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      const updated = await updateAdminUser(user.id, {
+        display_name: displayName,
+        email,
+        assignments,
+      });
+      onSaved(updated);
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function resetPassword() {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await resetAdminUserPassword(user.id);
+      onUserChanged(result.user);
+      setTemporaryPassword(result.temporary_password);
+      setConfirmReset(false);
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <dialog ref={panel} className="card user-editor-dialog" aria-labelledby="user-editor-title"
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    <header className="user-editor-heading">
+      <h2 id="user-editor-title">Editar utilizador</h2>
+      <button className="btn sm" type="button" disabled={busy} onClick={onClose}>Fechar</button>
+    </header>
+    {error && <p role="alert">{error}</p>}
+    <form aria-label="Editar utilizador" onSubmit={event => void save(event)}>
+      <div className="user-editor-details">
+        <label>Nome de apresentação<input className="in" name="display_name" autoComplete="name" required
+          maxLength={120} value={displayName} disabled={locked}
+          onChange={event => setDisplayName(event.currentTarget.value)} /></label>
+        <label>E-mail<input className="in" name="email" type="email" autoComplete="email" required
+          maxLength={254} value={email} disabled={locked}
+          onChange={event => setEmail(event.currentTarget.value)} /></label>
+      </div>
+      <section aria-labelledby="user-access-title">
+        <h3 id="user-access-title">Acessos</h3>
+        {assignments.map((scope, index) => <fieldset key={index} disabled={locked} className="access-assignment">
+          <legend>Atribuição {index + 1}</legend>
+          <label>Perfil<select className="in" aria-label="Perfil" value={scope.role}
+            onChange={event => change(index, emptyScope(event.currentTarget.value as Role))}>
+            {Object.entries(roles).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
+          </select></label>
+          {scope.role === 'superadmin' && <span>Acesso global protegido</span>}
+          {scope.role === 'admin' && <span>Todos os projetos, polos e setores</span>}
+          {unscopedRoles.has(scope.role) && <span>Todos os projetos (sem restrição de polo ou setor)</span>}
+          {scope.role === 'logistics' && <label>Polo<select className="in" aria-label="Polo" value={scope.pole}
+            onChange={event => change(index, { pole: event.currentTarget.value, sector: '' })}>
+            <option value="">Todos os polos</option>
+            {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
+            {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
+          </select></label>}
+          {(scope.role === 'production' || scope.role === 'operator') && <>
+            <label>Polo<select className="in" aria-label="Polo" value={scope.pole}
+              onChange={event => change(index, { pole: event.currentTarget.value, ...(!event.currentTarget.value && { sector: '' }) })}>
+              <option value="">{scope.role === 'production' ? 'Todos os polos' : 'Sem polo atribuído'}</option>
+              {scope.pole && !poles.includes(scope.pole) && <option value={scope.pole}>{scope.pole}</option>}
+              {poles.map(item => <option key={item} value={item}>{options?.poles?.[item] ?? item}</option>)}
+            </select></label>
+            <label>Setor<select className="in" aria-label="Setor"
+              required={scope.role === 'operator' && Boolean(scope.pole)} disabled={locked || !scope.pole}
+              value={scope.sector} onChange={event => change(index, { sector: event.currentTarget.value })}>
+              <option value="">{scope.role === 'production' ? 'Todos no polo atribuído' : 'Sem setor atribuído'}</option>
+              {Object.entries(options?.sectors ?? {}).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            </select></label>
+          </>}
+          <button className="btn sm" type="button" disabled={locked}
+            onClick={() => setAssignments(current => current.filter((_, row) => row !== index))}>Remover</button>
+        </fieldset>)}
+        <div className="bar access-controls">
+          <button type="button" className="btn" disabled={locked}
+            onClick={() => setAssignments(current => [...current, emptyScope('operator')])}>Adicionar perfil</button>
+        </div>
+      </section>
+      {temporaryPassword && <section className="temporary-password" aria-labelledby="temporary-password-title">
+        <h3 id="temporary-password-title">Palavra-passe temporária</h3>
+        <p role="status">Entregue-a em segurança. Só é apresentada nesta janela e exige alteração no próximo início de sessão.</p>
+        <output aria-label="Palavra-passe temporária">{temporaryPassword}</output>
+      </section>}
+      {confirmReset && <section className="user-reset-confirmation" role="alertdialog"
+        aria-labelledby="reset-password-title" aria-describedby="reset-password-description">
+        <h3 id="reset-password-title">Repor palavra-passe?</h3>
+        <p id="reset-password-description">
+          A palavra-passe atual será invalidada, todas as sessões serão terminadas e será exigida uma nova palavra-passe no próximo início de sessão.
+        </p>
+        <div className="bar">
+          <button className="btn" type="button" disabled={busy} onClick={() => setConfirmReset(false)}>Cancelar</button>
+          <button className="btn danger" type="button" disabled={busy} onClick={() => void resetPassword()}>
+            Confirmar reposição
+          </button>
+        </div>
+      </section>}
+      <div className="bar user-editor-actions">
+        <button className="btn danger" type="button" disabled={busy || Boolean(temporaryPassword)}
+          onClick={() => setConfirmReset(true)}>Repor palavra-passe</button>
+        <span className="grow" />
+        <button className="btn pri" disabled={locked}>Guardar alterações</button>
+        <button className="btn" type="button" disabled={busy} onClick={onClose}>Cancelar</button>
+      </div>
+    </form>
+  </dialog>;
 }

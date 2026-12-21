@@ -141,6 +141,9 @@ tr.row-env td{background:var(--ok-soft)!important}
 .cmtab td{white-space:nowrap}
 .cmtab td:nth-last-child(5), .cmtab td:nth-last-child(4){white-space:normal;min-width:180px}
 @media (max-width:720px){.cmtab td{white-space:normal}}
+  .user-editor-dialog { width: calc(100% - 1rem); max-height: calc(100dvh - 1rem); padding: 1rem; }
+  .user-editor-actions { align-items: stretch; }
+  .user-editor-actions > button { flex: 1 1 100%; }.cmtab td{white-space:normal}}
 .maqs{display:flex;flex-wrap:wrap;gap:3px;padding:3px 4px;justify-content:center}
 .maqs.off .maq{opacity:.45}
 .maq{border:1px solid var(--line);background:#fff;border-radius:5px;padding:1px 5px;font-size:10.5px;font-weight:600;line-height:1.35;font-family:inherit;letter-spacing:.02em;color:var(--muted);cursor:pointer}
@@ -633,6 +636,19 @@ tbody tr:last-child td{border-bottom:none}
 .admin-confirm p { margin: 1rem 0 1.4rem; overflow-wrap: anywhere; }
 .admin-confirm .bar { justify-content: flex-end; }
 .account-actions { flex-wrap: wrap; }
+.user-editor-dialog { width: min(54rem, calc(100% - 2rem)); max-height: min(90dvh, 58rem); margin: auto; overflow: auto; padding: 1.25rem; border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
+.user-editor-dialog::backdrop { background: rgb(0 0 0 / 48%); }
+.user-editor-heading { display: flex; align-items: center; gap: .75rem; margin-block-end: 1rem; }
+.user-editor-heading h2 { margin: 0; }
+.user-editor-heading .btn { margin-inline-start: auto; }
+.user-editor-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .85rem; margin-block-end: 1rem; }
+.workspace-page .user-editor-details label { display: grid; gap: .3rem; min-width: 0; margin: 0; }
+.user-editor-details input { width: 100%; }
+.user-editor-actions { align-items: center; margin-block-start: 1rem; }
+.user-reset-confirmation { margin-block: 1rem; padding: 1rem; border: 1px solid var(--bad); border-radius: .6rem; }
+.user-reset-confirmation .bar { justify-content: flex-end; }
+.temporary-password { margin-block: 1rem; padding: 1rem; border: 1px solid var(--accent); border-radius: .6rem; background: var(--accent-soft); }
+.temporary-password output { display: block; padding: .75rem; border-radius: .35rem; background: var(--surface); font-family: var(--font-mono); overflow-wrap: anywhere; user-select: all; }
 .access-assignment { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-block: .65rem; border: 1px solid var(--line); }
 .access-controls { margin-top: .75rem; }
 .access-scopes { margin: 0; padding-inline-start: 1rem; }

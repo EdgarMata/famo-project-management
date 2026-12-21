@@ -124,12 +124,10 @@ def update_project_pole(db: Session, actor: UserAccount, project: str, payload: 
     return projects(db)
 
 
-def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: UserAccessUpdate,
-                       correlation_id: str) -> UserAccount:
-    target = lock_target(db, actor, user_id)
+def replace_user_assignments(db: Session, target: UserAccount, assignments: list[Assignment]) -> bool:
     keys = set()
     sectors = Routing(db).operations
-    for scope in payload.assignments:
+    for scope in assignments:
         project, pole, sector = scope.project, scope.pole, scope.sector
         key = (scope.role, project, pole, sector)
         valid = (
@@ -146,17 +144,37 @@ def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: 
         if not valid or key in keys:
             raise AppError(status_code=422, code="invalid_scope", message="Atribuição repetida ou âmbito inválido para o perfil.")
         keys.add(key)
-    if payload.active is not None:
-        set_active(db, actor, target, payload.active, correlation_id)
+
+    current = {
+        (row.role, row.project, row.pole, row.sector)
+        for row in db.scalars(select(RoleAssignment).where(RoleAssignment.user_id == target.id))
+    }
+    if target.is_superadmin:
+        current.add(("superadmin", "", "", ""))
+    if db.get(OperationalAdmin, target.id) is not None:
+        current.add(("admin", "", "", ""))
+    changed = current != keys
+    if not changed:
+        return False
+
     target.is_superadmin = ("superadmin", "", "", "") in keys
-    operational_admin = db.get(OperationalAdmin, user_id)
+    operational_admin = db.get(OperationalAdmin, target.id)
     if ("admin", "", "", "") in keys:
         if operational_admin is None:
-            db.add(OperationalAdmin(user_id=user_id))
+            db.add(OperationalAdmin(user_id=target.id))
     elif operational_admin is not None:
         db.delete(operational_admin)
-    db.execute(delete(RoleAssignment).where(RoleAssignment.user_id == user_id))
-    db.add_all(RoleAssignment(user_id=user_id, role=role, project=project, pole=pole, sector=sector)
+    db.execute(delete(RoleAssignment).where(RoleAssignment.user_id == target.id))
+    db.add_all(RoleAssignment(user_id=target.id, role=role, project=project, pole=pole, sector=sector)
                for role, project, pole, sector in keys if role not in GLOBAL_ROLES)
+    return True
+
+
+def update_user_access(db: Session, actor: UserAccount, user_id: UUID, payload: UserAccessUpdate,
+                       correlation_id: str) -> UserAccount:
+    target = lock_target(db, actor, user_id)
+    if payload.active is not None:
+        set_active(db, actor, target, payload.active, correlation_id)
+    replace_user_assignments(db, target, payload.assignments)
     db.commit()
     return target
