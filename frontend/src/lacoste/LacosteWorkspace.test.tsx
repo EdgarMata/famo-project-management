@@ -1,5 +1,5 @@
 import { ThemeProvider } from '../app/theme';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -8,6 +8,68 @@ import { LacosteWorkspace } from './LacosteWorkspace';
 afterEach(() => {
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
+});
+
+const connectionIdentity = {
+  can_write_articles: true, is_superadmin: true,
+  user: { id: 'ensaio', username: 'ensaio', display_name: 'Ensaio' },
+};
+const emptySnapshot = { collections: { lojas: [], artigos: [], picagens: [], envios: [] } };
+const populatedSnapshot = { collections: {
+  ...emptySnapshot.collections,
+  lojas: [{ id: 'p1', data: { nome: 'Projeto Sintético', estado: 'Em produção', itens: [{ uid: 'i1', artigoId: 'a1', qtd: 1 }] } }],
+  artigos: [{ id: 'a1', data: { ref: 'REF-SYN-01', nome: 'Artigo sintético', codigos: [{ uid: 'c1', peca: 'PECA-01', qtd: 1, processo: ['corte'] }] } }],
+} };
+
+it.each(['fabrico', 'producao'])('distingue erro inicial e recuperação em %s', async module => {
+  window.history.replaceState(null, '', '/#' + module);
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  let failed = true;
+  vi.stubGlobal('fetch', vi.fn(async () => failed
+    ? Response.json({ error: { message: 'Indisponível' } }, { status: 503 })
+    : Response.json(emptySnapshot)));
+  render(<ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider>);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar os dados.');
+  expect(screen.queryByText('Ainda não há projetos')).not.toBeInTheDocument();
+
+  failed = false;
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByText('Ainda não há projetos')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByText('Sincronizado')).toBeInTheDocument();
+});
+
+it.each(['fabrico', 'producao'])('apresenta lista vazia após resposta bem-sucedida em %s', async module => {
+  window.history.replaceState(null, '', '/#' + module);
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(emptySnapshot)));
+  render(<ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider>);
+
+  expect(await screen.findByText('Ainda não há projetos')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it.each(['fabrico', 'producao'])('preserva dados e recupera após perda de ligação em %s', async module => {
+  window.history.replaceState(null, '', '/#' + module);
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  let failed = false;
+  vi.stubGlobal('fetch', vi.fn(async () => failed
+    ? Response.json({ error: { message: 'Indisponível' } }, { status: 503 })
+    : Response.json(populatedSnapshot)));
+  render(<ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider>);
+
+  await screen.findByText(/Projeto Sintético/);
+  failed = true;
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByText('Ligação perdida')).toBeInTheDocument();
+  expect(screen.getByText(/Projeto Sintético/)).toBeInTheDocument();
+  expect(screen.queryByText('Não foi possível carregar os dados.')).not.toBeInTheDocument();
+
+  failed = false;
+  fireEvent(window, new Event('online'));
+  await waitFor(() => expect(screen.getByText('Sincronizado')).toBeInTheDocument());
+  expect(screen.getByText(/Projeto Sintético/)).toBeInTheDocument();
 });
 
 it('keeps the active module in both navigations and expands the sidebar by keyboard', async () => {

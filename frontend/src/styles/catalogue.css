@@ -158,5 +158,6 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
 }
 @media (max-width: 400px) {
   .lacoste-workspace .top .sync span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lacoste-workspace .top .sync.bad span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
   .lacoste-workspace .famo-logo img { max-width: 68px; }
 }
