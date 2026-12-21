@@ -51,6 +51,8 @@ Aprovada formalmente nas decisões **D01**, **D02** e **D08** ([`docs/DECISIONS.
 
 ## Documentação de referência
 
+O manual de utilizador está em [`frontend/src/help/manual/`](frontend/src/help/manual/) e é apresentado numa página própria através do ícone de ajuda junto ao botão do tema. Os tópicos são ficheiros Markdown versionados com o código; o visualizador suporta títulos, parágrafos, listas, texto a negrito, código em linha, ligações e imagens. Use apenas exemplos e imagens sintéticos.
+
 | Documento | Finalidade | Versão |
 |---|---|---|
 | [`docs/PRD.md`](docs/PRD.md) | Visão, âmbito, requisitos de produto e critérios de alto nível | `0.1.1` |

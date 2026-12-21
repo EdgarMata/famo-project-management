@@ -1,6 +1,7 @@
 import { ThemeProvider } from '../app/theme';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { frontendConfig } from '../services/config';
@@ -21,6 +22,43 @@ const populatedSnapshot = { collections: {
   lojas: [{ id: 'p1', data: { nome: 'Projeto Sintético', estado: 'Em produção', itens: [{ uid: 'i1', artigoId: 'a1', qtd: 1 }] } }],
   artigos: [{ id: 'a1', data: { ref: 'REF-SYN-01', nome: 'Artigo sintético', codigos: [{ uid: 'c1', peca: 'PECA-01', qtd: 1, processo: ['corte'] }] } }],
 } };
+
+it('abre a página de ajuda pelo ícone, mantém o contexto e permite regressar', async () => {
+  window.history.replaceState(null, '', '/#fabrico');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(emptySnapshot)));
+  const user = userEvent.setup();
+  render(<StrictMode><ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider></StrictMode>);
+  const opener = screen.getByRole('link', { name: 'Abrir ajuda' });
+  expect(opener).toHaveTextContent('');
+  expect(opener.parentElement).toContainElement(screen.getByRole('button', { name: /Tema atual:/ }));
+  await user.click(opener);
+  expect(await screen.findByRole('heading', { name: 'Fabrico e picagens' })).toBeVisible();
+  expect(window.location.hash).toBe('#ajuda?origem=%23fabrico');
+  expect(screen.queryByRole('dialog', { name: 'Ajuda' })).not.toBeInTheDocument();
+
+  window.history.back();
+  await waitFor(() => expect(window.location.hash).toBe('#fabrico'));
+  window.history.forward();
+  expect(await screen.findByRole('heading', { name: 'Fabrico e picagens' })).toBeVisible();
+  await user.click(screen.getByRole('link', { name: 'Voltar à página anterior' }));
+  await waitFor(() => expect(window.location.hash).toBe('#fabrico'));
+  expect(screen.queryByRole('region', { name: 'Manual de ajuda' })).not.toBeInTheDocument();
+});
+
+it('mantém o contexto ao carregar a página de ajuda diretamente e evita origens inválidas', () => {
+  window.history.replaceState(null, '', '/#ajuda?origem=%23administracao%2Futilizadores');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(emptySnapshot)));
+  const { unmount } = render(<ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider>);
+  expect(screen.getByRole('heading', { name: 'Administração de utilizadores' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Voltar à página anterior' })).toHaveAttribute('href', '#administracao/utilizadores');
+  unmount();
+
+  window.history.replaceState(null, '', '/#ajuda?origem=https%3A%2F%2Fexample.test');
+  render(<ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider>);
+  expect(screen.getByRole('link', { name: 'Voltar à página anterior' })).toHaveAttribute('href', '#lojas');
+});
 
 it('mostra o utilizador e os seus perfis no topo e atualiza-os durante a sessão', async () => {
   vi.useFakeTimers();
