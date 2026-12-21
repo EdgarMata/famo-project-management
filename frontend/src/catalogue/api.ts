@@ -9,6 +9,7 @@ export interface Identity {
   must_change_password?: boolean;
   access_pending?: boolean;
   profile_actions?: string[];
+  profile_names?: string[];
   scoped_actions?: string[];
   user: { id: string; username: string; display_name: string };
 }

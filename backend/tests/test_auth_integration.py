@@ -2491,6 +2491,9 @@ def test_nine_roles_matrix_and_granular_enforcement(
         log_me = clients["log"].get(api + "/auth/me").json()
         assert "work.read" in inst_me["profile_actions"] and "fabrico.read" not in inst_me["profile_actions"]
         assert "shipments.record" in log_me["profile_actions"] and "projects.edit" not in log_me["profile_actions"]
+        assert inst_me["profile_names"] == ["Instalação"]
+        assert log_me["profile_names"] == ["Logística"]
+        assert root.get(api + "/auth/me").json()["profile_names"] == ["Superadmin"]
 
         # Superadmin can toggle a matrix cell for viewer and effect is immediate.
         assert root.put(
