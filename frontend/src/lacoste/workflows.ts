@@ -220,6 +220,7 @@ function parseProc(v){
 const { db, assets, downloads, user } = platform;
 const S = {
   artigos: {}, lojas: {}, picks: {}, envios: {}, loaded: {a:false, l:false, p:false, e:false},
+  received: {a:false, l:false, p:false, e:false}, loadError: false,
   fabMode: "loja", fabLoja: null, fabSetor: "corte", fabPole: "", fabDone: false,
   view: "lojas", id: null, artTab: "geral", artView: "grid", artSel: new Set(), ro: !canWrite,
   q: "", qLoja: "", fEstado: "", fProjectType: "", fCustomer: "", fCat: "", fArtCustomer: "", fArtZone: "", fLojaZona: "",
@@ -457,6 +458,9 @@ function render(force){
   const active = document.activeElement, aid = active && active.id, sel = active && active.selectionStart;
 
   if (!db){ showContent(`<div class="card empty"><h3>Sem acesso aos dados</h3><p>Verifique a sessão e a ligação ao servidor.</p></div>`); return; }
+  if ((S.view === "fabrico" || S.view === "producao") && S.loadError && !Object.values(S.received).every(Boolean)){
+    showContent(`<div class="card empty" role="alert"><h3>Não foi possível carregar os dados.</h3><p>Verifique a ligação. A tentar novamente…</p></div>`); return;
+  }
   if (!(S.loaded.a && S.loaded.l && S.loaded.p && S.loaded.e)){ showContent(`<div class="empty"><h3>A carregar dados…</h3></div>`); return; }
   const v = {lojas:vLojas, fabrico:vFabrico, biblioteca:vBiblioteca, producao:vProducao, artigo:vArtigo, loja:vLoja}[S.view] || vLojas;
   showContent(v());
@@ -3310,9 +3314,11 @@ function subscribe(col, key, store){
     for (const k of Object.keys(store)) delete store[k];
     Object.assign(store, next);
     S.loaded[key] = true;
+    S.received[key] = true;
+    if (Object.values(S.received).every(Boolean)) S.loadError = false;
     if (!snap.metadata.fromCache){ clearTimeout(loadT); setSync("ok", "Sincronizado"); }
     render();
-  }, err => { clearTimeout(loadT); S.loaded[key] = true; setSync("bad", err.code === "revoked" ? "Sem acesso" : "Ligação perdida"); render(); });
+  }, err => { clearTimeout(loadT); S.loaded[key] = true; S.loadError = true; setSync("bad", err.code === "revoked" ? "Sem acesso" : "Ligação perdida"); render(); });
 }
 let loadT;
 later(() => {
