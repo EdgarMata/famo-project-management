@@ -56,9 +56,11 @@ export type WorkspacePage =
   | { kind: 'admin'; section: AdminSection }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'future'; area: FuturePage }
+  | { kind: 'help' }
   | { kind: 'import-preview' };
 
 export function workspacePage(hash: string): WorkspacePage | undefined {
+  if (hash === '#ajuda' || hash.startsWith('#ajuda?')) return { kind: 'help' };
   switch (hash.slice(1)) {
     case 'administracao':
     case 'administracao/convites': return { kind: 'admin', section: 'convites' };

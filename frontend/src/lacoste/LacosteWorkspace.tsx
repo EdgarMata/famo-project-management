@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom';
 import { ApiError, getPilotMarks, logout, savePilotMark, whoAmI, type Identity } from '../catalogue/api';
 import { DrawingViewer } from '../catalogue/Drawings';
 import { frontendConfig } from '../services/config';
+import { HelpPage } from '../help/HelpPage';
 import { AdminPage } from './AdminPage';
 import { BackupDialog } from './BackupDialog';
 import { MarksDialog, type MarkSelection } from './MarkActions';
@@ -240,6 +241,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     ])
     : undefined;
   const page = workspacePage(hash);
+  const requestedOrigin = page?.kind === 'help' ? new URLSearchParams(hash.split('?')[1]).get('origem') : null;
+  const helpOrigin = requestedOrigin?.startsWith('#') && workspacePage(requestedOrigin)?.kind !== 'help'
+    ? requestedOrigin : '#' + (allowedModules?.[0] ?? 'lojas');
   const parsedModule = operationalModule(hash);
   const module: WorkspaceModule = !hash && allowedModules && allowedModules.length > 0 && !allowedModules.includes(parsedModule)
     ? allowedModules[0] : parsedModule;
@@ -414,6 +418,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           : <PilotWorkspace module={module} onLogout={onLogout} markRevision={markRevision} showMarks={showMarks} />}
       </>;
     }
+  } else if (page.kind === 'help') {
+    pageTitle = 'Ajuda';
+    content = <HelpPage key={helpOrigin} origin={helpOrigin} />;
   } else if (page.kind === 'future') {
     pageTitle = futurePageTitles[page.area];
     content = page.area === 'lojas-zonas' && legacyView
@@ -471,7 +478,17 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
           <div className="bt"><span className="sup">Gestão de</span><h1>Projeto</h1></div>
         </div>
         <h2 id="workspace-title" className="top-page-title" tabIndex={-1}>{pageTitle}</h2>
-        <ThemeSelect />
+        <div className="top-tools">
+          <a className="theme-toggle help-open"
+            href={page?.kind === 'help' ? hash : '#ajuda?origem=' + encodeURIComponent(hash || '#' + module)}
+            aria-label="Abrir ajuda" title="Ajuda" aria-current={page?.kind === 'help' ? 'page' : undefined}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" /><path d="M9.6 9a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 4M12 17.5h.01" />
+            </svg>
+          </a>
+          <ThemeSelect />
+        </div>
         <div className="top-session">
           <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
           <CurrentAccount identity={identity} />
