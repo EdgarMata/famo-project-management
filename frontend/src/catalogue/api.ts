@@ -22,6 +22,17 @@ export type AdminUser = Identity['user'] & {
   email?: string | null;
 };
 
+export interface AdminUserUpdate {
+  display_name: string;
+  email: string;
+  assignments: Assignment[];
+}
+
+export interface PasswordResetResult {
+  user: AdminUser;
+  temporary_password: string;
+}
+
 export type Role =
   | 'superadmin'
   | 'admin'
@@ -175,6 +186,12 @@ export async function saveUserAccess(
   id: string, access: { assignments: Assignment[] },
 ): Promise<AdminUser> {
   return (await mutate('/admin/users/' + encodeURIComponent(id) + '/access', 'PUT', access)).json();
+}
+export async function updateAdminUser(id: string, update: AdminUserUpdate): Promise<AdminUser> {
+  return (await mutate('/admin/users/' + encodeURIComponent(id), 'PUT', update)).json();
+}
+export async function resetAdminUserPassword(id: string): Promise<PasswordResetResult> {
+  return (await mutate('/admin/users/' + encodeURIComponent(id) + '/password-reset', 'POST')).json();
 }
 export async function setUserActive(id: string, active: boolean): Promise<AdminUser> {
   return (await mutate(`/admin/users/${encodeURIComponent(id)}/status`, 'PATCH', { active })).json();

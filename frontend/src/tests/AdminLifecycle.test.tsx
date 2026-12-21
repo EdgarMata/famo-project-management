@@ -27,6 +27,8 @@ it('confirma o e-mail e apaga apenas o convite expirado', async () => {
   }));
   render(<AdminPage section="convites" />);
   const button = await screen.findByRole('button', { name: 'Apagar' });
+  const inviteList = within(screen.getByRole('region', { name: 'Lista de convites' }));
+  expect(inviteList.getByRole('cell', { name: 'expired@example.test' })).toHaveAttribute('data-label', 'E-mail');
   expect(screen.getAllByRole('button', { name: 'Reenviar' })).toHaveLength(3);
   expect(screen.getByRole('button', { name: 'Revogar' })).toBeVisible();
   await user.click(button);
@@ -62,6 +64,7 @@ it('protege a sessão atual, oculta a eliminação de contas com histórico e ex
   render(<AdminPage section="utilizadores" />);
   await screen.findByText('Conta da sessão atual');
   const row = (name: string) => within(screen.getByText(name + '@example.test').closest('tr')!);
+  expect(row('historico').getByRole('cell', { name: 'historico@example.test' })).toHaveAttribute('data-label', 'Utilizador');
   expect(row('atual').queryByRole('button')).not.toBeInTheDocument();
   expect(row('historico').queryByText(/Não pode apagar|histórico de picagens/)).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Apagar' })).toHaveLength(1);
