@@ -292,12 +292,53 @@ async function authorizeCutExport() {
   catch { toast("Sem permissão para exportar a lista de corte."); return false; }
 }
 const CUT_ACTIONS = new Set(["centros-maq","copiar-prod","criar-lista","export-codigos","export-prod","falta-copy","pdf-codigos"]);
-const MARK_ACTIONS = new Set(["pick-all","envios"]);
-const roBloq = act => act && (
-  actions && (CUT_ACTIONS.has(act) && !actions.includes("cut.export")
-    || MARK_ACTIONS.has(act) && !actions.includes("marks.record"))
-  || S.ro && !RO_OK.has(act)
-);
+const ACTION_REQUIRES = {
+  "nova-loja": ["projects.edit"],
+  "editar-loja": ["projects.edit"],
+  "duplicar-loja": ["projects.edit"],
+  "apagar-loja": ["projects.delete"],
+  "estado-loja": ["projects.state", "projects.edit"],
+  "gerir-zonas": ["projects.zones", "projects.edit"],
+  "add-artigos": ["projects.items", "projects.edit"],
+  "item": ["projects.items", "projects.edit"],
+  "rm-item": ["projects.items", "projects.edit"],
+  "falta-add": ["projects.items", "projects.edit"],
+  "falta-addall": ["projects.items", "projects.edit"],
+  "falta-rm": ["projects.items", "projects.edit"],
+  "novo-artigo": ["technical.edit"],
+  "editar-artigo": ["technical.edit"],
+  "apagar-artigo": ["technical.edit"],
+  "art-bulk-customer": ["technical.edit"],
+  "art-sel": ["technical.edit"],
+  "art-sel-all": ["technical.edit"],
+  "import-pasta": ["library.import"],
+  "import-artigos": ["library.import"],
+  "add-cod": ["library.bom", "technical.edit"],
+  "rm-cod": ["library.bom", "technical.edit"],
+  "cod": ["library.bom", "technical.edit"],
+  "placas": ["routing.manage", "library.bom"],
+  "regras": ["routing.manage", "library.bom"],
+  "auto-proc": ["library.bom", "technical.edit"],
+  "proc-col": ["library.bom", "technical.edit"],
+  "proc": ["library.bom", "technical.edit"],
+  "maq": ["library.bom", "technical.edit"],
+  "rm-dw": ["drawings.manage", "technical.edit"],
+  "up-dw": ["drawings.manage", "technical.edit"],
+  "centros-maq": ["cnc.search", "cut.export"],
+  "copiar-prod": ["cut.export"],
+  "criar-lista": ["cut.export"],
+  "export-codigos": ["cut.export"],
+  "export-prod": ["cut.export"],
+  "falta-copy": ["cut.export"],
+  "pdf-codigos": ["cut.export"],
+  "pick-all": ["marks.record"],
+};
+const hasAnyAction = required => !actions || required.some(key => actions.includes(key));
+const roBloq = act => {
+  if (!act) return false;
+  if (actions && ACTION_REQUIRES[act]) return !hasAnyAction(ACTION_REQUIRES[act]);
+  return Boolean(S.ro && !RO_OK.has(act));
+};
 const roAviso = () => toast("Só consulta: esta conta não pode gravar alterações.");
 // esconde os botões de edição e bloqueia os campos fora do Fabrico
 function aplicarRO(){
@@ -1212,13 +1253,14 @@ function itemFabModal(lojaId, uid){
   };
   const sentCount = enviado(lojaId, uid);
   const fullySent = (qItem > 0 && sentCount >= qItem) || lojaFab100(l);
+  const canShip = hasAnyAction(["shipments.record"]);
   const m = openModal(`<header><h2><span class="mono">${esc(a.ref)}</span> · ${esc(l.nome)}</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
     <div class="bar"><span class="muted">${esc(a.nome||"")} · <b>${fmt(qItem)}</b> un. neste projeto · entrega ${fmtDate(it.dataEntrega||l.dataEntrega)}</span><span class="grow"></span>${(a.desenhosGerais||[]).length ? `<button class="btn sm" id="if-geral">Ver desenho geral</button>` : ""}<span id="if-prog"></span></div>
     <div class="ifab" id="if-list"></div>
     <div class="ifab-hint"><button type="button" class="btn sm" id="if-select-all">Selecionar todos</button><p class="ifab-msg" id="if-msg" role="status"></p></div>
   </div>
-  <footer><button class="btn pri" id="if-marks">Gerir picagens</button>${fullySent ? "" : '<button class="btn pri" id="if-envio">Envio para Polo 1</button>'}${sentCount ? `<span class="muted ifab-sent">Já enviados: <b>${fmt(sentCount)}</b> de ${fmt(qItem)}</span>` : ""}<button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button>${fullySent ? "" : '<button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>'}${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}<span style="flex:1"></span><button class="btn" id="if-close" data-close>Fechar</button><button class="btn pri" id="if-save" disabled>Gravar picagens</button></footer>`, "wide");
+  <footer><button class="btn pri" id="if-marks">Gerir picagens</button>${fullySent || !canShip ? "" : '<button class="btn pri" id="if-envio">Envio para Polo 1</button>'}${sentCount ? `<span class="muted ifab-sent">Já enviados: <b>${fmt(sentCount)}</b> de ${fmt(qItem)}</span>` : ""}${canShip ? '<button class="btn pri" id="if-etq" title="Etiqueta A5 do artigo ou só de alguns componentes">🖨 Imprimir etiqueta</button>' : ""}${fullySent || !canShip ? "" : '<button class="btn" id="if-reg" title="Regista como enviado para o Polo 1, sem imprimir etiqueta">✓ Só registar</button>'}${envList(lojaId, uid).length ? `<button class="btn" id="if-hist">Envios</button>` : ""}<span style="flex:1"></span><button class="btn" id="if-close" data-close>Fechar</button><button class="btn pri" id="if-save" disabled>Gravar picagens</button></footer>`, "wide");
   const draw = () => {
     if (!m.isConnected) return;
     let tot = 0, done = 0;
@@ -1396,7 +1438,7 @@ function itemFabModal(lojaId, uid){
   };
   if ($("#if-envio", m)) $("#if-envio", m).onclick = () => envioDialog(lojaId, uid);
   if ($("#if-geral", m)) $("#if-geral", m).onclick = () => { const ds = a.desenhosGerais || []; const i = Math.max(0, ds.findIndex(d => d.tipo === "pdf" && /^10\./.test(d.nome || ""))); viewDrawing("desenhosGerais", i, a.id); };
-  $("#if-etq", m).onclick = () => envioDialog(lojaId, uid, true);
+  if ($("#if-etq", m)) $("#if-etq", m).onclick = () => envioDialog(lojaId, uid, true);
   if ($("#if-reg", m)) $("#if-reg", m).onclick = () => envioDialog(lojaId, uid, false, true);
   if ($("#if-hist", m)) $("#if-hist", m).onclick = () => enviosDialog(lojaId, uid);
   $("#if-marks", m).onclick = () => pickModal(lojaId, uid);

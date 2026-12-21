@@ -24,22 +24,40 @@ function StepOptions({ operations, selected, change }: {
   </label>)}</div>;
 }
 
-export function SettingsPage({ section, refresh }: { section: SettingsSection; refresh: () => void }) {
+export function SettingsPage({
+  section,
+  refresh,
+  canRouting = true,
+  canProjectTypes = true,
+  canCustomers = true,
+}: {
+  section: SettingsSection;
+  refresh: () => void;
+  canRouting?: boolean;
+  canProjectTypes?: boolean;
+  canCustomers?: boolean;
+}) {
+  const allowed: SettingsSection[] = [
+    ...(canRouting ? (['gamas-operatorias'] as const) : []),
+    ...(canProjectTypes ? (['tipos-de-projeto'] as const) : []),
+    ...(canCustomers ? (['clientes'] as const) : []),
+  ];
+  const active: SettingsSection = allowed.includes(section) ? section : (allowed[0] ?? section);
   return <WorkspacePageFrame title="Definições">
     <nav className="workspace-sections" aria-label="Secções de definições">
-      <a className="btn" href="#definicoes" aria-current={section === 'gamas-operatorias' ? 'page' : undefined}>
+      {canRouting && <a className="btn" href="#definicoes" aria-current={active === 'gamas-operatorias' ? 'page' : undefined}>
         Gamas operatórias
-      </a>
-      <a className="btn" href="#definicoes/tipos-de-projeto" aria-current={section === 'tipos-de-projeto' ? 'page' : undefined}>
+      </a>}
+      {canProjectTypes && <a className="btn" href="#definicoes/tipos-de-projeto" aria-current={active === 'tipos-de-projeto' ? 'page' : undefined}>
         Tipos de projeto
-      </a>
-      <a className="btn" href="#definicoes/clientes" aria-current={section === 'clientes' ? 'page' : undefined}>
+      </a>}
+      {canCustomers && <a className="btn" href="#definicoes/clientes" aria-current={active === 'clientes' ? 'page' : undefined}>
         Clientes
-      </a>
+      </a>}
     </nav>
-    <div hidden={section !== 'gamas-operatorias'}><RoutingSettingsPanel refresh={refresh} /></div>
-    <div hidden={section !== 'tipos-de-projeto'}><ProjectTypesPanel refresh={refresh} /></div>
-    <div hidden={section !== 'clientes'}><CustomersPanel refresh={refresh} /></div>
+    {canRouting && <div hidden={active !== 'gamas-operatorias'}><RoutingSettingsPanel refresh={refresh} /></div>}
+    {canProjectTypes && <div hidden={active !== 'tipos-de-projeto'}><ProjectTypesPanel refresh={refresh} /></div>}
+    {canCustomers && <div hidden={active !== 'clientes'}><CustomersPanel refresh={refresh} /></div>}
   </WorkspacePageFrame>;
 }
 

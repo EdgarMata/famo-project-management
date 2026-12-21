@@ -41,6 +41,7 @@ class AuthMeResponse(BaseModel):
     is_superadmin: bool
     access_pending: bool
     profile_actions: list[str]
+    scoped_actions: list[str] = Field(default_factory=list)
     must_change_password: bool
     user: AuthenticatedUserResponse
     session: SessionInfoResponse

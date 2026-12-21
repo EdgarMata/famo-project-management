@@ -107,7 +107,7 @@ def may_change_mark(access: Access, command: str, shop: OperationalRecord, item:
         return access.global_action(action)
     if not may_mark(access, action, shop, item, sector):
         return False
-    return command not in BATCH_MARKS or access.scoped(action, shop.id, sector, pole=pole, role="production")
+    return True
 
 
 def may_view_operation(access: Access, shop: OperationalRecord, item: str, sector: str) -> bool:
@@ -236,7 +236,7 @@ class PoleAssignment(BaseModel):
 @router.put("/projects/{project}/items/{item_id}/operations/{sector}/pole", dependencies=[Depends(require_csrf)])
 def assign_pole(project: str, item_id: str, sector: str, payload: PoleAssignment,
                 db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> Response:
-    if not access.global_action(ASSIGN_OPERATION_POLE):
+    if not (access.global_action(ASSIGN_OPERATION_POLE) or access.scoped(ASSIGN_OPERATION_POLE, project, sector, pole=payload.pole)):
         raise forbidden()
     lock_workspace(db)
     shop = db.get(OperationalRecord, ("lojas", check_id(project)))

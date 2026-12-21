@@ -1489,45 +1489,50 @@ def test_pilot_scopes_permissions_and_mark_regularization(
 
         assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 403
         assert operator.get(api + "/lacoste/assets/desenho-piloto-a").status_code == 403
-        assert assign(operator_id, [
-            {"role": "operator", "pole": "polo-2", "sector": "corte"},
-            {"role": "technical", "project": "piloto-tecnico"},
-        ]).status_code == 200
+        # Per-project scope is rejected for every role.
+        assert assign(operator_id, [{"role": "technical", "project": "piloto-tecnico"}]).status_code == 422
+        assert assign(operator_id, [{"role": "manager", "project": "piloto-a"}]).status_code == 422
+        assert assign(operator_id, [{"role": "operator", "pole": "polo-2", "sector": "corte"}]).status_code == 200
         assert operator.get(api + "/auth/me").json()["access_pending"] is False
+        # All active users see all projects; restrictions apply at matrix, pole and sector levels.
         scoped = operator.get(work_url).json()
-        assert {project["id"] for project in scoped["projects"]} == {"piloto-a", "piloto-tecnico"}
+        assert {project["id"] for project in scoped["projects"]} == {"piloto-a", "piloto-b", "piloto-tecnico"}
         project_a = next(project for project in scoped["projects"] if project["id"] == "piloto-a")
         item_a = project_a["items"][0]
         article_a = item_a["article_id"]
         operations = item_a["operations"]
-        assert [(operation["sector"], operation["components"]) for operation in operations] == [
-            ("corte", [{"id": "c1", "name": "Peça de corte"}]),
+        assert [(op["sector"], op["can_record"]) for op in operations] == [
+            ("corte", True), ("montagem", False), ("embalagem", False),
         ]
         assert not item_a["editable"]
-        assert operator.get(api + "/articles/" + article_a).status_code == 403
+        assert operator.get(api + "/articles/" + article_a).status_code == 200
         assert operator.get(api + "/lacoste/assets/desenho-piloto-a").status_code == 200
-        assert operator.get(api + "/lacoste/assets/desenho-piloto-b").status_code == 403
+        assert operator.get(api + "/lacoste/assets/desenho-piloto-b").status_code == 200
         assert operator.get(api + f"/articles/{article_a}/documents/{item_a['drawings'][0]['id']}").status_code == 200
         assert operator.get(api + "/lacoste/assets").status_code == 403
         assert operator.get(api + "/lacoste/backup/snapshot").status_code == 403
-        typed_article = operator.get(api + "/articles").json()
-        assert [row["reference"] for row in typed_article] == ["PILOTO-REF-2"]
         fields = {"reference": "PILOTO-REF-2", "name": "Dados técnicos revistos", "description": "Teste",
                   "category": "", "dimensions": "12 × 34"}
-        assert operator.put(api + "/articles/" + typed_article[0]["id"], headers=_invitation_headers(operator),
-                            json=fields).status_code == 200
+        typed_article = next(row for row in operator.get(api + "/articles").json() if row["reference"] == "PILOTO-REF-2")
+        assert operator.put(api + "/articles/" + typed_article["id"], headers=_invitation_headers(operator),
+                            json=fields).status_code == 403
         assert mark(operator, "piloto-b", "corte", "record", ["c1"]).status_code == 403
         assert mark(operator, "piloto-a", "montagem", "record", ["m1"]).status_code == 403
         assert mark(operator, "piloto-a", "corte", "record", ["m1"]).status_code == 422
         assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 204
-        version = operator.get(work_url).json()["projects"][0]["items"][0]["operations"][0]["version"]
+        version = next(
+            op["version"] for op in next(p for p in operator.get(work_url).json()["projects"] if p["id"] == "piloto-a")["items"][0]["operations"]
+            if op["sector"] == "corte"
+        )
         assert mark(operator, "piloto-a", "corte", "record", ["c1"]).status_code == 409
         assert mark(operator, "piloto-a", "corte", "correct", reason="Ajuste", version=version).status_code == 403
         assert mark(operator, "piloto-a", "corte", "flag", reason="Peça trocada", version=version).status_code == 204
 
         assert assign(manager_user.id, [{"role": "production", "pole": "polo-1"}]).status_code == 200
         pool_a = next(project for project in manager.get(work_url).json()["projects"] if project["id"] == "piloto-a")
-        assert [(op["sector"], op["pole"]) for op in pool_a["items"][0]["operations"]] == [("montagem", "polo-1")]
+        assert [(op["sector"], op["pole"]) for op in pool_a["items"][0]["operations"] if op["can_record"]] == [
+            ("montagem", "polo-1"),
+        ]
         assert mark(manager, "piloto-a", "corte", "correct", reason="Fora do polo").status_code == 403
         assert assign(manager_user.id, [{"role": "production", "pole": "polo-2", "sector": "montagem"}]).status_code == 200
         assert mark(manager, "piloto-a", "corte", "correct", reason="Fora do setor").status_code == 403
@@ -1535,13 +1540,13 @@ def test_pilot_scopes_permissions_and_mark_regularization(
         assert manager.get(export_url).status_code == 403
         assert assign(manager_user.id, [{"role": "production", "pole": "polo-2"}]).status_code == 200
         pool_b = next(project for project in manager.get(work_url).json()["projects"] if project["id"] == "piloto-a")
-        assert [(op["sector"], op["pole"]) for op in pool_b["items"][0]["operations"]] == [
+        assert [(op["sector"], op["pole"]) for op in pool_b["items"][0]["operations"] if op["can_record"]] == [
             ("corte", "polo-2"), ("embalagem", "polo-2"),
         ]
         assert manager.get(export_url).status_code == 200
         assert "Peça de corte" in manager.get(export_url).text and "Peça de montagem" not in manager.get(export_url).text
         assert operator.get(export_url).status_code == 403
-        current = manager.get(work_url).json()["projects"][0]["items"][0]["operations"][0]
+        current = next(op for op in pool_b["items"][0]["operations"] if op["sector"] == "corte")
         assert current["flagged"] and current["flag_reason"] == "Peça trocada"
         assert mark(manager, "piloto-a", "corte", "correct", version=current["version"]).status_code == 422
         assert mark(manager, "piloto-a", "corte", "correct", reason="Anulada após verificação",
@@ -1598,7 +1603,10 @@ def test_pilot_scopes_permissions_and_mark_regularization(
             assert mark(admin, project, sector, "annul", reason="Anulação autorizada",
                         version=operation()["version"]).status_code == 204
             assert operation()["completed"] == []
-        assert operator.get(api + "/pilot/projects/piloto-b/items/item-piloto/marks").status_code == 403
+        # Operator can view marks on piloto-b (read-only), but cannot record there.
+        op_marks_b = operator.get(api + "/pilot/projects/piloto-b/items/item-piloto/marks")
+        assert op_marks_b.status_code == 200
+        assert all(not row["can_record"] and not row["can_correct"] for row in op_marks_b.json())
 
         path_a = api + "/pilot/projects/piloto-a/items/item-piloto/marks"
 
@@ -1615,17 +1623,17 @@ def test_pilot_scopes_permissions_and_mark_regularization(
         assert change("marks.correct", "technical", False, True).status_code == 200
         assert assign(manager_user.id, [
             {"role": "production", "pole": "polo-2"},
-            {"role": "technical", "project": "piloto-a"},
+            {"role": "technical"},
         ]).status_code == 200
-        assert mark(manager, "piloto-a", "montagem", "annul_all", reason="Fora do âmbito de produção").status_code == 403
         assert change("marks.correct", "technical", True, False).status_code == 200
         assert assign(manager_user.id, [{"role": "production", "pole": "polo-1", "sector": "montagem"}]).status_code == 200
-        assert change("marks.record_all", "operator", False, True).status_code == 403
+        assert change("marks.record_all", "operator", False, True).status_code == 200
+        assert change("marks.record_all", "operator", True, False).status_code == 200
         assert change("marks.record_all", "production", True, False).status_code == 200
         assert mark(manager, "piloto-a", "montagem", "record_all").status_code == 403
         assert change("marks.record_all", "production", False, True).status_code == 200
-        manager_op = manager.get(path_a).json()[0]
-        assert manager_op["can_record_all"] and manager_op["can_annul_all"] and not manager_op["can_record"]
+        manager_op = next(row for row in manager.get(path_a).json() if row["sector"] == "montagem")
+        assert manager_op["can_record_all"] and manager_op["can_annul_all"] and manager_op["can_record"]
         assert mark(manager, "piloto-a", "montagem", "record_all", ["m1"]).status_code == 422
         assert mark(admin, "piloto-a", "montagem", "record", ["m1"], version=montage["version"]).status_code == 204
         with create_session_factory(auth_engine)() as db:
@@ -2216,3 +2224,131 @@ def test_delete_only_currently_expired_invitation(
         event = db.scalars(select(AuditEvent)).one()
         assert event.entity_type == "user_invitation" and str(event.entity_id) == item["id"]
         assert event.actor_id == root.id and event.action == "delete_expired"
+
+
+def test_nine_roles_matrix_and_granular_enforcement(
+    auth_engine: Engine, auth_settings: Settings, tmp_path,
+) -> None:
+    settings = auth_settings.model_copy(update={"document_storage_path": str(tmp_path)})
+    passwords = {k: uuid4().hex for k in ("root", "gp", "gt", "rp", "log", "inst", "cons")}
+    root_u = _seed_user(auth_engine, settings, username="root.roles", password=passwords["root"], is_superadmin=True)
+    users = {
+        k: _seed_user(auth_engine, settings, username=f"{k}.roles", password=passwords[k])
+        for k in ("gp", "gt", "rp", "log", "inst", "cons")
+    }
+    app = create_app(settings)
+    clients = {k: TestClient(app) for k in ("root", "gp", "gt", "rp", "log", "inst", "cons")}
+    assert _invitation_login(clients["root"], root_u.username, passwords["root"]).status_code == 200
+    for k, u in users.items():
+        assert _invitation_login(clients[k], u.username, passwords[k]).status_code == 200
+
+    api, admin_api = "/api/v1", "/api/v1/admin"
+    root = clients["root"]
+
+    matrix = root.get(admin_api + "/permissions").json()
+    assert list(matrix["roles"].keys()) == [
+        "superadmin", "admin", "manager", "technical", "production",
+        "operator", "logistics", "installation", "viewer",
+    ]
+    by_key = {row["key"]: row for row in matrix["actions"]}
+    assert len(by_key) == 40
+    assert by_key["customers.manage"]["allowed"]["manager"] is True
+    assert by_key["routing.manage"]["allowed"]["technical"] is True
+    assert by_key["shipments.record"]["allowed"]["logistics"] is True
+    assert by_key["access.manage"]["editable_roles"] == []
+    assert by_key["permissions.manage"]["editable_roles"] == []
+    assert "manager" in by_key["customers.manage"]["editable_roles"]
+
+    role_map = {
+        "gp": [{"role": "manager"}],
+        "gt": [{"role": "technical"}],
+        "rp": [{"role": "production"}],
+        "log": [{"role": "logistics"}],
+        "inst": [{"role": "installation"}],
+        "cons": [{"role": "viewer"}],
+    }
+    for k, scopes in role_map.items():
+        res = root.put(
+            f"{admin_api}/users/{users[k].id}/access",
+            headers=_invitation_headers(root),
+            json={"active": True, "assignments": scopes},
+        )
+        assert res.status_code == 200, (k, res.text)
+
+    try:
+        # Gestor de Projeto: manages customers and creates projects, cannot delete projects or edit articles.
+        gp = clients["gp"]
+        assert gp.get(api + "/lacoste/customers").status_code == 200
+        assert gp.get(api + "/routing/settings").status_code == 403
+        assert gp.put(
+            api + "/lacoste/docs/lojas/proj-roles",
+            headers=_invitation_headers(gp),
+            json={"nome": "Projeto Perfis", "estado": "Em preparação", "itens": []},
+        ).status_code == 204
+        assert gp.delete(api + "/lacoste/docs/lojas/proj-roles", headers=_invitation_headers(gp)).status_code == 403
+        assert gp.put(
+            api + "/lacoste/docs/artigos/art-roles",
+            headers=_invitation_headers(gp),
+            json={"ref": "R-ROLES", "nome": "Bloqueado"},
+        ).status_code == 403
+
+        # Gabinete Técnico: edits articles & routing settings, cannot manage customers or delete projects.
+        gt = clients["gt"]
+        assert gt.get(api + "/routing/settings").status_code == 200
+        assert gt.get(api + "/lacoste/customers").status_code == 403
+        assert gt.put(
+            api + "/lacoste/docs/artigos/art-roles",
+            headers=_invitation_headers(gt),
+            json={"ref": "R-ROLES", "nome": "Móvel Teste", "codigos": [{"uid": "c1", "peca": "Tampo", "qtd": 1, "processo": ["corte"]}]},
+        ).status_code == 204
+
+        # Resp. Produção: can change project state, cannot rename project metadata, can record shipments.
+        rp = clients["rp"]
+        assert rp.put(
+            api + "/lacoste/docs/lojas/proj-roles",
+            headers=_invitation_headers(rp),
+            json={"nome": "Nome Alterado", "estado": "Em produção", "itens": []},
+        ).status_code == 403
+        assert rp.put(
+            api + "/lacoste/docs/lojas/proj-roles",
+            headers=_invitation_headers(rp),
+            json={"nome": "Projeto Perfis", "estado": "Em produção", "itens": []},
+        ).status_code == 204
+
+        # Consulta: can read snapshot, cannot mutate anything.
+        cons = clients["cons"]
+        assert cons.get(api + "/lacoste/snapshot").status_code == 200
+        assert cons.put(
+            api + "/lacoste/docs/lojas/proj-roles",
+            headers=_invitation_headers(cons),
+            json={"nome": "Projeto Perfis", "estado": "Expedida", "itens": []},
+        ).status_code == 403
+        assert cons.get(api + "/lacoste/customers").status_code == 403
+
+        # Instalação & Logística /auth/me expose distinct profile_actions.
+        inst_me = clients["inst"].get(api + "/auth/me").json()
+        log_me = clients["log"].get(api + "/auth/me").json()
+        assert "work.read" in inst_me["profile_actions"] and "fabrico.read" not in inst_me["profile_actions"]
+        assert "shipments.record" in log_me["profile_actions"] and "projects.edit" not in log_me["profile_actions"]
+
+        # Superadmin can toggle a matrix cell for viewer and effect is immediate.
+        assert root.put(
+            admin_api + "/permissions",
+            headers=_invitation_headers(root),
+            json={"changes": [{"action": "customers.manage", "role": "viewer", "previous": False, "allowed": True}]},
+        ).status_code == 200
+        assert cons.get(api + "/lacoste/customers").status_code == 200
+        assert root.put(
+            admin_api + "/permissions",
+            headers=_invitation_headers(root),
+            json={"changes": [{"action": "customers.manage", "role": "viewer", "previous": True, "allowed": False}]},
+        ).status_code == 200
+    finally:
+        root.delete(api + "/lacoste/docs/lojas/proj-roles", headers=_invitation_headers(root))
+        root.delete(api + "/lacoste/docs/artigos/art-roles", headers=_invitation_headers(root))
+        for k in ("gp", "gt", "rp", "log", "inst", "cons"):
+            root.put(
+                f"{admin_api}/users/{users[k].id}/access",
+                headers=_invitation_headers(root),
+                json={"active": True, "assignments": []},
+            )

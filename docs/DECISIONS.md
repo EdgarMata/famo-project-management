@@ -3,9 +3,9 @@
 
 | Campo | Valor |
 |---|---|
-| Versão | 0.1.0 |
-| Estado | Ativo — decisões D01–D10 formalmente aprovadas |
-| Data | 2026-12-05 |
+| Versão | 0.1.3 |
+| Estado | Ativo — decisões D01–D13 formalmente aprovadas |
+| Data | 2026-12-11 |
 | Classificação | Interno — confidencial |
 | Destino | `docs/DECISIONS.md` |
 | Referências | `PRD.md`, `FUNCTIONAL_SPEC.md`, `DATA_MODEL.md`, `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` (v0.1.1) |
@@ -35,6 +35,9 @@ Regras de governação:
 | D08 | Ambiente local containerizado para Python e Node.js | Aprovada | 2026-12-05 | `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` |
 | D09 | Primeiro lançamento em MVP v0.1.0 sem aguardar logística/expedição/instalação completas | Aprovada | 2026-12-05 | `PRD.md`, `FUNCTIONAL_SPEC.md`, `ROADMAP.md` |
 | D10 | Agente de desenvolvimento Gemini / Antigravity com documentação agnóstica de fornecedor | Aprovada | 2026-12-05 | `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` |
+| D11 | Preparação da instalação privada da base funcional transitória | Aprovada | 2026-12-11 | `README_PRODUCTION.md`, `README_LOCAL.md` |
+| D12 | Exceção de infraestrutura para a instalação FAMO no VPS partilhado | Aprovada | 2026-12-11 | `AGENTS.md`, `README_PRODUCTION.md` |
+| D13 | Matriz operacional de nove perfis sem âmbito por projeto nas atribuições | Aprovada para integração | 2026-12-21 | `FUNCTIONAL_SPEC.md`, FAM-006/FAM-014 |
 
 ## 3. Registo detalhado das decisões
 
@@ -208,6 +211,24 @@ Regras de governação:
 
 ---
 
+### D11 — Preparação da instalação privada da base funcional transitória
+
+O Product Owner aprovou em FAM-014B/C a preparação, na branch `feat/lacoste-functional-base`, de uma instalação FastAPI/HTML/JavaScript com SQLite, anexos em volume persistente, um administrador e HTTPS através do proxy aprovado. A decisão tem âmbito transitório e conserva o plano de arquitetura definido em D01/D02.
+
+A autorização abrange a implementação, testes com dados sintéticos e preparação da CI. A publicação, o push, a integração em `main`, as alterações à infraestrutura e a utilização de dados reais dependem de aprovação própria.
+
+### D12 — Exceção de infraestrutura para a instalação FAMO no VPS partilhado
+
+Em FAM-014E, o Product Owner autorizou explicitamente a utilização do VPS Oracle Cloud autorizado, partilhado com a infraestrutura MyMachines, para a aplicação em `projects.famo.live`. Autorizou o acesso SSH administrativo existente exclusivamente para preparar a instalação inicial da FAMO.
+
+A aplicação utiliza diretórios, containers, volumes, credenciais e configuração próprios. A ligação à rede Docker existente limita-se ao encaminhamento pelo Nginx Proxy Manager. O Proxy Host é configurado manualmente pelo responsável. A exceção não abrange o acesso aos dados, código ou configuração dos restantes serviços, nem a sua alteração, paragem ou remoção. A publicação automática fica sujeita a autorização própria e deve usar uma credencial SSH dedicada à FAMO, sem shell interativo nem acesso direto ao Docker.
+
+### D13 — Matriz operacional de nove perfis
+
+O Product Owner aprovou a integração na `main` da matriz com Superadmin, Admin, Gestor de Projeto, Gabinete Técnico, Responsável de Produção, Operador, Logística, Instalação e Consulta. As atribuições deixam de usar o projeto como âmbito. Os polos e setores continuam a limitar as ações operacionais dos perfis a que se aplicam. A administração de contas e da matriz permanece reservada ao Superadmin.
+
+A revisão Alembic `20261219_0016` consolida atribuições antigas equivalentes ao retirar o âmbito por projeto. Para recuperar as atribuições originais seria necessário um backup anterior à migração, que só pode ser aplicada à produção mediante autorização própria. As ações marcadas como pendentes na matriz continuam pendentes de implementação ou validação.
+
 ## 4. Inconsistências de FAM-000 resolvidas
 
 | # | Inconsistência identificada em FAM-000 | Decisão | Resolução aplicada |
@@ -236,7 +257,7 @@ A aprovação de D01–D10 **não encerra** os seguintes pontos, que permanecem 
 - **Piloto industrial (`RD-002`, `V-13`, `AT-V12`, `FAM-001`):** Lacoste continua apenas candidato proposto, sem aprovação formal do piloto nem dos dados de migração.
 - **Compatibilidade Excel e regra de corte (`V-01`, `V-02`, `V-03`, `DM-V01–V03`, `AT-V07–V08`, `FAM-002`, `FAM-003`):** amostras reais de LM, SolidWorks e WoodTools, validação do Excel no otimizador real da seccionadora e detalhes finais de RF-CORTE-001 continuam pendentes.
 - **Infraestrutura, repositório e segurança TI (`RD-006` parte TI, `V-12`, `DM-V10`, `AT-V01–V06`, `FAM-005`):** propriedade e criação do repositório privado, alojamento (VM/host Linux), DNS, TLS, acesso remoto, backups e RPO/RTO continuam por aprovar.
-- **Matriz final de permissões e regularizações (`V-07`, `DM-V08`, `DM-V11`, `AT-V13`, `FAM-006`):** autorizações definitivas de negócio (incluindo validação de tarefas, qualidade, desbloqueio e correção de picagens) continuam pendentes de aprovação FAMO.
+- **Regularizações por validar (`V-07`, `DM-V08`, `DM-V11`, `AT-V13`, `FAM-006`):** a matriz operacional está aprovada em D13. As ações pendentes, incluindo a validação de tarefas e a regularização da qualidade, continuam sujeitas a validação FAMO.
 - **Outras decisões de roadmap (`RD-005`, `RD-007`, `RD-008`):** formalização de QR/fichas não bloqueantes do MVP, gates obrigatórios de go-live e política de estimativas permanecem com estado «Para aprovação» / «Proposta».
 - **Ações operacionais locais de FAM-000B:** decisão sobre recuperação de espaço em `C:` / eventual movimentação do WSL `Ubuntu` para `D:`, bem como autorização para instalar e autenticar o GitHub CLI (`gh`).
 
@@ -247,5 +268,8 @@ A aprovação de D01–D10 **não encerra** os seguintes pontos, que permanecem 
 | Versão | Data | Alteração |
 |---|---|---|
 | 0.1.0 | 2026-12-05 | Criação inicial do registo central de decisões com D01–D10 aprovadas, mapa de inconsistências resolvidas de FAM-000 e registo dos diagnósticos FAM-000, FAM-000A e FAM-000B |
+| 0.1.1 | 2026-12-11 | Registo da preparação da instalação privada transitória em FAM-014B/C (D11) |
+| 0.1.2 | 2026-12-11 | Registo da exceção de infraestrutura para FAM-014E (D12) |
+| 0.1.3 | 2026-12-21 | Aprovação da matriz operacional de nove perfis sem âmbito por projeto nas atribuições (D13) |
 
 **Fim do documento.**

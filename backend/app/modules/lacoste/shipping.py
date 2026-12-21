@@ -33,7 +33,16 @@ def register_mapped_shipment(db: Session, access: Access, record: RecordInput) -
     if not isinstance(project, str):
         raise invalid_shipment()
     shop = db.get(OperationalRecord, ("lojas", project))
-    if not access.global_action("technical.edit") or shop is None:
+    shipment_action = "shipments.annul" if data.get("tipo") == "anulacao" else "shipments.record"
+    allowed_shipment = access.global_action(shipment_action) or (
+        shop is not None and (
+            access.scoped(shipment_action, project, pole=access.poles.get(project))
+            or (isinstance(item_id, str) and any(
+                access.available(shipment_action, shop, sector, item_id) for sector in access.routing.operations
+            ))
+        )
+    )
+    if not allowed_shipment or shop is None:
         raise forbidden()
     state = shop.data.get("estado") or ""
     preparation = project not in access.poles and state in PREPARATION_STATES
