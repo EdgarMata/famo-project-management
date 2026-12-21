@@ -146,6 +146,36 @@ button.drawing-thumb { border: 0; padding: 0; width: 100%; }
 .famo-logo { display: inline-flex; align-items: center; flex: none; }
 .famo-logo img { display: block; width: 90px; height: auto; }
 .famo-login .famo-logo img { width: 126px; }
+.top-session { display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
+.top-account { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 220px; }
+.top-account-avatar {
+  position: relative; flex: none; width: 32px; height: 32px; overflow: hidden; border-radius: 50%;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.top-account-avatar::before, .top-account-avatar::after {
+  content: ""; position: absolute; inset-inline-start: 50%; translate: -50% 0; background: currentColor;
+}
+.top-account-avatar::before { top: 7px; width: 8px; height: 8px; border-radius: 50%; }
+.top-account-avatar::after { top: 17px; width: 16px; height: 9px; border-radius: 8px 8px 3px 3px; }
+.top-account-details { display: grid; min-width: 0; gap: 2px; line-height: 1.15; }
+.top-account-name, .top-account-profiles { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.top-account-name { font-size: 13px; font-weight: 600; }
+.top-account-profiles { color: var(--muted); font-size: 11px; }
+.top-session .top-account-profiles { color: var(--top-muted); }
+.sidebar-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-inline: 13px; color: var(--muted); font-size: 11px;
+}
+.sidebar-actions .sidebar-footer a {
+  height: auto; min-height: 28px; padding: 0; color: inherit; font-weight: 500;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.sidebar-actions .sidebar-footer a:hover { background: transparent; color: var(--ink); }
+@media (max-width: 860px) {
+  .top-session { display: contents; }
+  .top-session .top-account { display: none; }
+  .mobile-sidebar-header { display: flex; align-items: center; gap: 12px; flex: none; }
+}
 @media (max-width: 720px) {
   .theme-toggle { width: 44px; height: 44px; }
   .theme-options button { min-height: 44px; }

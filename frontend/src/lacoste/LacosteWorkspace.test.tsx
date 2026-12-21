@@ -1,8 +1,9 @@
 import { ThemeProvider } from '../app/theme';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { frontendConfig } from '../services/config';
 import { LacosteWorkspace } from './LacosteWorkspace';
 
 afterEach(() => {
@@ -20,6 +21,29 @@ const populatedSnapshot = { collections: {
   lojas: [{ id: 'p1', data: { nome: 'Projeto Sintético', estado: 'Em produção', itens: [{ uid: 'i1', artigoId: 'a1', qtd: 1 }] } }],
   artigos: [{ id: 'a1', data: { ref: 'REF-SYN-01', nome: 'Artigo sintético', codigos: [{ uid: 'c1', peca: 'PECA-01', qtd: 1, processo: ['corte'] }] } }],
 } };
+
+it('mostra o utilizador e os seus perfis no topo e atualiza-os durante a sessão', async () => {
+  vi.useFakeTimers();
+  try {
+    const identity = { ...connectionIdentity, profile_actions: ['work.read'], profile_names: ['Superadmin'] };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(path.endsWith('/auth/me') ? {
+      ...identity,
+      profile_names: ['Superadmin', 'Logística'],
+      user: { ...identity.user, display_name: 'Utilizador de ensaio' },
+    } : emptySnapshot)));
+    render(<ThemeProvider><LacosteWorkspace identity={identity} onLogout={vi.fn()} /></ThemeProvider>);
+
+    const header = within(screen.getByRole('banner'));
+    const account = within(header.getByRole('group', { name: 'Utilizador atual' }));
+    expect(account.getByText('Ensaio')).toBeVisible();
+    expect(account.getByText('Superadmin')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(account.getByText('Utilizador de ensaio')).toBeVisible();
+    expect(account.getByText('Superadmin · Logística')).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it.each(['fabrico', 'producao'])('distingue erro inicial e recuperação em %s', async module => {
   window.history.replaceState(null, '', '/#' + module);
@@ -84,6 +108,9 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   /></ThemeProvider>);
 
   const toggle = screen.getByRole('button', { name: 'Expandir navegação' });
+  const actions = within(screen.getByRole('group', { name: 'Ações da aplicação' }));
+  expect(actions.queryByText('v' + frontendConfig.appVersion)).not.toBeInTheDocument();
+  expect(actions.queryByRole('link', { name: 'famo.pt' })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Administração' })).not.toBeInTheDocument();
   const navigations = screen.getAllByRole('navigation', { name: 'Navegação principal' }).map(nav => within(nav));
   const modules = ['Projetos', 'Fabrico', 'Biblioteca de artigos', 'Produção'];
@@ -95,6 +122,8 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   expect(toggle).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(screen.getByRole('button', { name: 'Recolher navegação' })).toHaveAttribute('aria-expanded', 'true');
+  expect(actions.getByText('v' + frontendConfig.appVersion)).toBeVisible();
+  expect(actions.getByRole('link', { name: 'famo.pt' })).toHaveAttribute('href', 'https://www.famo.pt/');
 
   await user.click(navigations[1].getByRole('link', { name: 'Biblioteca de artigos' }));
   expect(await screen.findByRole('heading', { name: 'Biblioteca de artigos' })).toBeVisible();
@@ -113,7 +142,7 @@ it('keeps the active module in both navigations and expands the sidebar by keybo
   expect(toggle).toHaveFocus();
 });
 
-it('closes the mobile menu after choosing a module and restores focus', async () => {
+it('shows the current account beside the mobile menu toggle and restores focus after navigation', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     collections: { lojas: [], artigos: [], picagens: [], envios: [] },
   })));
@@ -124,6 +153,7 @@ it('closes the mobile menu after choosing a module and restores focus', async ()
     onLogout={vi.fn()}
   /></ThemeProvider>);
   const opener = screen.getByRole('button', { name: 'Abrir navegação' });
+  expect(screen.queryByRole('dialog', { name: 'Menu de navegação' })).not.toBeInTheDocument();
   const dialog = document.querySelector<HTMLDialogElement>('#workspace-mobile-menu')!;
   Object.defineProperties(dialog, {
     showModal: { value() { dialog.open = true; } },
@@ -136,9 +166,16 @@ it('closes the mobile menu after choosing a module and restores focus', async ()
   await user.click(opener);
   expect(opener).toHaveAttribute('aria-expanded', 'true');
   const menu = within(screen.getByRole('dialog', { name: 'Menu de navegação' }));
+  const account = menu.getByRole('group', { name: 'Utilizador atual' });
+  expect(menu.getByRole('button', { name: 'Fechar navegação' }).nextElementSibling).toBe(account);
+  expect(within(account).getByText('Ensaio')).toBeVisible();
+  expect(within(account).getByText('Sem perfil atribuído')).toBeVisible();
   expect(menu.getByRole('button', { name: 'Dados' })).toHaveAttribute('aria-disabled', 'true');
   expect(menu.queryByRole('link', { name: 'Administração' })).not.toBeInTheDocument();
-  expect(menu.getByRole('button', { name: 'Terminar sessão' })).toBeVisible();
+  const logoutButton = menu.getByRole('button', { name: 'Terminar sessão' });
+  expect(logoutButton).toBeVisible();
+  expect(logoutButton.nextElementSibling).toContainElement(menu.getByText('v' + frontendConfig.appVersion));
+  expect(menu.getByRole('link', { name: 'famo.pt' })).toHaveAttribute('href', 'https://www.famo.pt/');
   await user.click(menu.getByRole('link', { name: 'Biblioteca de artigos' }));
   expect(await screen.findByRole('heading', { name: 'Biblioteca de artigos' })).toBeVisible();
   expect(opener).toHaveAttribute('aria-expanded', 'false');

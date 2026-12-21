@@ -16,7 +16,7 @@ from app.modules.identity.dependencies import (
     require_csrf,
 )
 from app.modules.identity.models import AuthSession, UserAccount
-from app.modules.identity.permissions import Access
+from app.modules.identity.permissions import ROLES, Access
 from app.modules.identity.password import PasswordPolicyError, PasswordService
 from app.modules.identity.rate_limit import LoginRateLimiter
 from app.modules.identity.schemas import (
@@ -76,10 +76,14 @@ def _clear_session_cookie(response: Response, *, settings: Settings) -> None:
 def _build_me_response(db: Session, auth_session: AuthSession) -> AuthMeResponse:
     user = auth_session.user
     access = Access(db, user)
+    assigned_roles = {scope.role for scope in access.scopes}
     return AuthMeResponse(
         can_write_articles=not user.must_change_password and access.global_action("technical.edit"),
         access_pending=access.awaiting_scope(),
         profile_actions=[] if user.must_change_password else sorted(access.global_actions),
+        profile_names=[] if user.must_change_password else [
+            name for role, name in ROLES.items() if role in assigned_roles
+        ],
         scoped_actions=[] if user.must_change_password else sorted(access.scoped_actions),
         must_change_password=user.must_change_password,
         is_superadmin=user.is_superadmin and not user.must_change_password,

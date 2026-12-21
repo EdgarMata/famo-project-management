@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 
 import { ApiError, getPilotMarks, logout, savePilotMark, whoAmI, type Identity } from '../catalogue/api';
 import { DrawingViewer } from '../catalogue/Drawings';
+import { frontendConfig } from '../services/config';
 import { AdminPage } from './AdminPage';
 import { BackupDialog } from './BackupDialog';
 import { MarksDialog, type MarkSelection } from './MarkActions';
@@ -134,8 +135,8 @@ function SidebarIcon({ expanded }: { expanded: boolean }) {
   </svg>;
 }
 
-function SidebarActions({ canBackup, loggingOut, canManageAccess, canManageSettings, activePage, onSelect, openData, endSession }: {
-  canBackup: boolean; loggingOut: boolean; canManageAccess: boolean; canManageSettings: boolean;
+function SidebarActions({ canBackup, loggingOut, canManageAccess, canManageSettings, expanded, activePage, onSelect, openData, endSession }: {
+  canBackup: boolean; loggingOut: boolean; canManageAccess: boolean; canManageSettings: boolean; expanded: boolean;
   activePage?: string; onSelect?: () => void;
   openData: () => void; endSession: () => void;
 }) {
@@ -160,6 +161,24 @@ function SidebarActions({ canBackup, loggingOut, canManageAccess, canManageSetti
       </svg>
       <span className="module-label" aria-hidden="true">Terminar sessão</span>
     </button>
+    {expanded && <div className="sidebar-footer">
+      <span>v{frontendConfig.appVersion}</span>
+      <a href="https://www.famo.pt/" target="_blank" rel="noopener noreferrer">famo.pt</a>
+    </div>}
+  </div>;
+}
+
+function CurrentAccount({ identity }: { identity: Identity }) {
+  const displayName = identity.user.display_name || identity.user.username;
+  const profileNames = identity.profile_names?.join(' · ')
+    || (identity.is_superadmin ? 'Superadmin' : 'Sem perfil atribuído');
+
+  return <div className="top-account" role="group" aria-label="Utilizador atual">
+    <span className="top-account-avatar" aria-hidden="true" />
+    <div className="top-account-details">
+      <span className="top-account-name" title={displayName}>{displayName}</span>
+      <span className="top-account-profiles" title={profileNames}>{profileNames}</span>
+    </div>
   </div>;
 }
 
@@ -333,6 +352,9 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         setIdentity(current => current.is_superadmin === next.is_superadmin
           && current.can_write_articles === next.can_write_articles
           && current.access_pending === next.access_pending
+          && current.user.display_name === next.user.display_name
+          && current.user.username === next.user.username
+          && current.profile_names?.join() === next.profile_names?.join()
           && current.profile_actions?.join() === next.profile_actions?.join()
           && current.scoped_actions?.join() === next.scoped_actions?.join() ? current : next);
         if (!next.is_superadmin) setBackupPlatform(null);
@@ -433,7 +455,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         </nav>
         <FutureLinks hash={hash} allowedAreas={allowedFutureAreas} />
         <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
-          canManageSettings={canManageSettings} activePage={page?.kind}
+          canManageSettings={canManageSettings} expanded={navigationExpanded} activePage={page?.kind}
           openData={openData} endSession={() => void endSession()} />
       </aside>
       <header className="top"><div className="top-in">
@@ -450,7 +472,10 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         </div>
         <h2 id="workspace-title" className="top-page-title" tabIndex={-1}>{pageTitle}</h2>
         <ThemeSelect />
-        <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
+        <div className="top-session">
+          <div id="sync" className="sync" role="status"><span>{legacyView ? 'A ligar…' : 'Âmbito da conta'}</span><i aria-hidden="true" /></div>
+          <CurrentAccount identity={identity} />
+        </div>
       </div></header>
       <nav className="bnav" aria-label="Navegação principal">
         <ModuleLinks activeModule={activeModule} allowedModules={allowedModules} mobile />
@@ -472,15 +497,18 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
         mobileToggle.current?.focus();
       }}>
       <div className="mobile-sidebar-content">
-        <button className="sidebar-toggle" type="button" aria-label="Fechar navegação" onClick={closeMobileMenu}>
-          <SidebarIcon expanded />
-        </button>
+        <div className="mobile-sidebar-header">
+          <button className="sidebar-toggle" type="button" aria-label="Fechar navegação" onClick={closeMobileMenu}>
+            <SidebarIcon expanded />
+          </button>
+          <CurrentAccount identity={identity} />
+        </div>
         <nav aria-label="Navegação lateral">
           <ModuleLinks activeModule={activeModule} allowedModules={allowedModules} hash={hash} canPreviewImport={canPreviewImport} expanded onSelect={closeMobileMenu} />
         </nav>
         <FutureLinks hash={hash} allowedAreas={allowedFutureAreas} onSelect={closeMobileMenu} />
         <SidebarActions canBackup={canBackup} loggingOut={loggingOut} canManageAccess={identity.is_superadmin}
-          canManageSettings={canManageSettings}
+          canManageSettings={canManageSettings} expanded
           activePage={page?.kind} onSelect={closeMobileMenu}
           openData={() => { closeMobileMenu(); openData(); }}
           endSession={() => { closeMobileMenu(); void endSession(); }} />
