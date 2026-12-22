@@ -3,9 +3,9 @@
 
 | Campo | Valor |
 |---|---|
-| Versão | 0.1.3 |
-| Estado | Ativo — decisões D01–D13 formalmente aprovadas |
-| Data | 2026-12-11 |
+| Versão | 0.1.4 |
+| Estado | Ativo — decisões D01–D14 formalmente aprovadas |
+| Data | 2026-12-22 |
 | Classificação | Interno — confidencial |
 | Destino | `docs/DECISIONS.md` |
 | Referências | `PRD.md`, `FUNCTIONAL_SPEC.md`, `DATA_MODEL.md`, `TECHNICAL_ARCHITECTURE.md`, `ROADMAP.md` (v0.1.1) |
@@ -38,6 +38,7 @@ Regras de governação:
 | D11 | Preparação da instalação privada da base funcional transitória | Aprovada | 2026-12-11 | `README_PRODUCTION.md`, `README_LOCAL.md` |
 | D12 | Exceção de infraestrutura para a instalação FAMO no VPS partilhado | Aprovada | 2026-12-11 | `AGENTS.md`, `README_PRODUCTION.md` |
 | D13 | Matriz operacional de nove perfis sem âmbito por projeto nas atribuições | Aprovada para integração | 2026-12-21 | `FUNCTIONAL_SPEC.md`, FAM-006/FAM-014 |
+| D14 | Regra de corte de peças estreitas | Aprovada | 2026-12-22 | `FUNCTIONAL_SPEC.md`, `ROADMAP.md`, `FAM-003-VALIDACAO-REGRA-DE-CORTE.md` |
 
 ## 3. Registo detalhado das decisões
 
@@ -229,6 +230,18 @@ O Product Owner aprovou a integração na `main` da matriz com Superadmin, Admin
 
 A revisão Alembic `20261219_0016` consolida atribuições antigas equivalentes ao retirar o âmbito por projeto. Para recuperar as atribuições originais seria necessário um backup anterior à migração, que só pode ser aplicada à produção mediante autorização própria. As ações marcadas como pendentes na matriz continuam pendentes de implementação ou validação.
 
+### D14 — Regra de corte de peças estreitas
+
+O Product Owner aprovou em 22-12-2026, no âmbito da FAM-003, a regra para qualquer material da lista de corte elegível com orla de topo identificada por `X` em `L1` ou `L2`. A largura de referência `L` é a largura final, em mm:
+
+- Para `0 < L < 85`, corte duplo: `ceil(Q/2)` tiras de largura `máx(120, 2 × L + 10)` mm. A eventual peça excedente de uma quantidade ímpar é descartada.
+- Para `85 ≤ L < 120`, uma tira de 120 mm por peça com a indicação `desfiar a L`, sem corte duplo nem excedente devido a quantidade ímpar.
+- Para `L ≥ 120`, corte normal.
+- Se a largura final estiver em falta, a zero ou inválida, a linha é sinalizada para revisão, sem substituição automática pela largura de corte.
+- A regra pode ser desligada caso a caso com autorização de Superadmin, Admin, Gabinete Técnico ou Responsável de Produção.
+
+A decisão não altera a seleção de componentes elegíveis para corte nem a BOM original. A implementação e os seus testes pertencem à FAM-033; a validação operacional e o ensaio formal no otimizador permanecem por realizar. Os pormenores e casos sintéticos constam de [FAM-003](FAM-003-VALIDACAO-REGRA-DE-CORTE.md).
+
 ## 4. Inconsistências de FAM-000 resolvidas
 
 | # | Inconsistência identificada em FAM-000 | Decisão | Resolução aplicada |
@@ -255,7 +268,7 @@ A revisão Alembic `20261219_0016` consolida atribuições antigas equivalentes 
 A aprovação de D01–D10 **não encerra** os seguintes pontos, que permanecem abertos nos respetivos documentos de referência:
 
 - **Piloto industrial (`RD-002`, `V-13`, `AT-V12`, `FAM-001`):** Lacoste continua apenas candidato proposto, sem aprovação formal do piloto nem dos dados de migração.
-- **Compatibilidade Excel e regra de corte (`V-01`, `V-02`, `V-03`, `DM-V01–V03`, `AT-V07–V08`, `FAM-002`, `FAM-003`):** amostras reais de LM, SolidWorks e WoodTools, validação do Excel no otimizador real da seccionadora e detalhes finais de RF-CORTE-001 continuam pendentes.
+- **Compatibilidade Excel e regra de corte (`V-01`, `V-02`, `V-03`, `DM-V01–V03`, `AT-V07–V08`, `FAM-002`, `FAM-033`, `FAM-036`):** D14 aprova a regra, mas subsistem a validação do formato Excel/LM, a implementação e os detalhes operacionais da regra e o ensaio formal no otimizador. A aceitação de uma amostra XLSX na FAM-002 não comprova todos os casos. O PRD, o modelo de dados, a arquitetura e o contrato FAM-002 foram reconciliados com D14; a formulação anterior é identificada como histórica no contrato.
 - **Infraestrutura, repositório e segurança TI (`RD-006` parte TI, `V-12`, `DM-V10`, `AT-V01–V06`, `FAM-005`):** propriedade e criação do repositório privado, alojamento (VM/host Linux), DNS, TLS, acesso remoto, backups e RPO/RTO continuam por aprovar.
 - **Regularizações por validar (`V-07`, `DM-V08`, `DM-V11`, `AT-V13`, `FAM-006`):** a matriz operacional está aprovada em D13. As ações pendentes, incluindo a validação de tarefas e a regularização da qualidade, continuam sujeitas a validação FAMO.
 - **Outras decisões de roadmap (`RD-005`, `RD-007`, `RD-008`):** formalização de QR/fichas não bloqueantes do MVP, gates obrigatórios de go-live e política de estimativas permanecem com estado «Para aprovação» / «Proposta».
@@ -271,5 +284,6 @@ A aprovação de D01–D10 **não encerra** os seguintes pontos, que permanecem 
 | 0.1.1 | 2026-12-11 | Registo da preparação da instalação privada transitória em FAM-014B/C (D11) |
 | 0.1.2 | 2026-12-11 | Registo da exceção de infraestrutura para FAM-014E (D12) |
 | 0.1.3 | 2026-12-21 | Aprovação da matriz operacional de nove perfis sem âmbito por projeto nas atribuições (D13) |
+| 0.1.4 | 2026-12-22 | Aprovação da regra de corte de peças estreitas e respetivas exceções (D14, FAM-003) |
 
 **Fim do documento.**

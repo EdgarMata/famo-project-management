@@ -44,8 +44,8 @@ Para reconhecer uma linha é necessário que a primeira célula preenchida corre
 | 13 | `CNC` | Indicador CNC em texto. | Opcional no leitor. |
 | 14 | `C1` | Primeira orla identificada em comprimento. | Opcional no leitor; significado físico e valores admitidos a confirmar. |
 | 15 | `C2` | Segunda orla identificada em comprimento. | Opcional no leitor; significado físico e valores admitidos a confirmar. |
-| 16 | `L1` | Primeira orla identificada em largura. | Opcional no leitor; significado físico e valores admitidos a confirmar. |
-| 17 | `L2` | Segunda orla identificada em largura. | Opcional no leitor; significado físico e valores admitidos a confirmar. |
+| 16 | `L1` | Primeira orla identificada em largura. | Opcional no leitor; `X` identifica orla de topo na regra futura aprovada por D14. |
+| 17 | `L2` | Segunda orla identificada em largura. | Opcional no leitor; `X` identifica orla de topo na regra futura aprovada por D14. |
 | 18 | `Veio` | Indicador de veio, conservado como texto. | Opcional no leitor; orientação, códigos e efeito no otimizador a confirmar. |
 
 Fontes: [`COLS` e unidades](../frontend/src/lacoste/workflows.ts#L67), [`rowsToCodes`](../frontend/src/lacoste/workflows.ts#L2355) e [instruções de colagem](../frontend/src/lacoste/workflows.ts#L2403). Valores depois da posição 18 são analisados como possíveis etapas de processo reconhecidas; não constituem, por si, uma hierarquia.
@@ -89,7 +89,8 @@ Fontes: [cabeçalhos, materiais e cálculo de linhas](../frontend/src/lacoste/wo
 São regras diferentes; **não foi alterado o cálculo da aplicação**:
 
 - **Observado na aplicação:** placa ou grupo corresponde a `melamina`, `W980` ou `MEL_`; pelo menos um de `C1`, `C2`, `L1`, `L2` contém `x`, independentemente de qual seja; largura de referência é `L` final se numérica e não nula, senão `L` de corte; largura positiva e **estritamente inferior a 100 mm**. A tira tem **`2L + 26 mm`** e a quantidade é `ceil(Q total / 2)`. A aplicação não identifica autonomamente um excedente de peça.
-- **Previsto na FS-043/roadmap:** melamina com **orla de topo**, largura **estritamente inferior a 120 mm**, tira **`2L + 10 mm`** e `ceil(Q / 2)`. A largura de referência e os campos de orla de topo ainda requerem confirmação. O roadmap determina que a regra antiga não seja reutilizada na implementação futura.
+- **Proposta histórica anterior à D14:** melamina com **orla de topo**, largura **estritamente inferior a 120 mm**, tira **`2L + 10 mm`** e `ceil(Q / 2)`. Esta proposta foi substituída pela D14 e não descreve a FS-043 atual.
+- **Regra futura aprovada:** a [D14](DECISIONS.md#d14--regra-de-corte-de-peças-estreitas) e a [FS-043](FUNCTIONAL_SPEC.md#fs-043--rf-corte-001-melaminas-estreitas-cpv) definem a largura final, a orla de topo em `L1` ou `L2`, os limites de 85 e 120 mm, o descarte de excedente e as exceções autorizadas. A FAM-003 ficou aprovada documentalmente; a implementação pertence à FAM-033.
 
 Nos ensaios, para Q=2 e Q=3 e marcação `X` em `L1`, a regra atual produziu respetivamente:
 
@@ -97,7 +98,7 @@ Nos ensaios, para Q=2 e Q=3 e marcação `X` em `L1`, a regra atual produziu res
 - **100, 119 e 120 mm:** larguras inalteradas e 2 ou 3 peças, sem observação de desfiamento.
 - **Sem `X`:** larguras e quantidades inalteradas nos quatro limites. Com `x` em `C2`, largura final 99 mm e largura de corte 120 mm, a regra atual também produziu 224 mm e 2 tiras para Q=3; neste caso a largura final prevaleceu.
 
-Para comparação **calculada a partir da especificação, não executada pelo produto** e sujeita à identificação de orla de topo: 99 → 208 mm, 100 → 210 mm e 119 → 248 mm; 120 mm não é transformada. Para Q=2 são previstas 1 tira e para Q=3, 2 tiras, quando a regra se aplica; Q ímpar pode originar excedente, cujo tratamento está pendente. Um `X` num campo de orla não prova por si que seja uma orla de topo.
+Na **proposta histórica**, para comparação calculada e não executada pelo produto, 99 → 208 mm, 100 → 210 mm e 119 → 248 mm; 120 mm não era transformada. Para Q=2 ou Q=3 eram previstas, respetivamente, 1 ou 2 tiras quando a regra se aplicava. Estes valores **não correspondem à D14**: por exemplo, com largura final de 99 mm e orla de topo, a regra aprovada prevê uma tira de 120 mm por peça, `desfiar a 99 mm`.
 
 ## 5. Evidências e limites
 
@@ -126,12 +127,13 @@ O fluxo por pasta e a lista por artigo podem ser documentados com as evidências
 
 1. **Formato Excel/LM da D03 e FAM-024:** confirmar e aprovar um formato real representativo, respetivos mapeamentos, unidades, códigos e erros. A BOM multinível é um tema próprio da FAM-022/FAM-024; a amostra e a estrutura necessárias para ela devem ser definidas nesse âmbito, sem presumir que a lista atual as contém.
 2. **Contrato de saída:** confirmar tipos de célula, unidades, códigos, campos obrigatórios, formatação, restrições de veio e semântica de `LOJA` para os casos aplicáveis. A amostra aceite é evidência concreta, não validação universal.
-3. **FAM-003 — confirmação da Produção/GT:** qual a largura de referência, que campos/valores identificam orla de topo, aplicabilidade de 119/120 mm, quantidade ímpar e destino do excedente, sequência de operações, exceções e respetiva autorização. Não assumir aprovação por existir uma fórmula na especificação.
+3. **FAM-033 — implementação e validação operacional:** aplicar a D14; clarificar a sequência de operações, a confirmação de peças conformes, quantidades não inteiras e o registo das exceções e do descarte.
 4. **FAM-036:** realizar o ensaio formal autorizado no otimizador, com reconciliação das linhas e quantidades e evidência da aceitação da Produção.
 
 ## 7. Pendências por tarefa
 
-- **FAM-003:** obter aprovação da Produção para RF-CORTE-001, largura de referência, orla de topo, fronteiras, ímpares, excedentes e exceções.
+- **FAM-003:** aprovada documentalmente pelo PO; decisões registadas na D14. A aprovação documental não substitui a validação operacional.
+- **FAM-033:** implementar e testar a regra e as exceções aprovadas, resolvendo os detalhes operacionais identificados acima.
 - **FAM-024:** definir e aprovar o formato Excel/LM de D03; implementar staging, pré-visualização, erros explícitos, confirmação e idempotência, integrando a BOM multinível de acordo com o modelo e as dependências aplicáveis. A leitura linear atual não satisfaz esses critérios por si só.
 - **FAM-035:** completar a validação do contrato de saída e dos códigos/unidades, aproveitando a evidência da amostra aceite; implementar o exportador a partir das necessidades/lotes elegíveis, com pré-visualização e golden tests, preservando proveniência e sem confundir exportação com lançamento ou corte.
 - **FAM-036:** realizar o ensaio formal no otimizador real, com autorização, reconciliação de cada linha/quantidade e evidência da aceitação da Produção, para além da confirmação já obtida para a amostra.
