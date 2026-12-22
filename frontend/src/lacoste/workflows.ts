@@ -364,13 +364,21 @@ function labelTables(root){
   });
 }
 
-function openModal(html, cls=""){
+let onModalClose;
+function dismissModal(){
+  const dismiss = onModalClose;
+  onModalClose = undefined;
+  dismiss?.();
+}
+function openModal(html, cls="", onClose){
+  dismissModal();
+  onModalClose = onClose;
   const root = $("#modal-root");
   putMarkup(root, `<div class="mback" data-close-back><div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div></div>`);
   const f = $("input,select,textarea", root); if (f && !MOBILE()) later(()=>f.focus(), 30);
   return $(".modal", root);
 }
-function closeModal(){ putMarkup($("#modal-root"), ""); if (pendingRender) render(); }
+function closeModal(){ dismissModal(); putMarkup($("#modal-root"), ""); if (pendingRender) render(); }
 function confirmBox(msg, ok="Apagar"){
   return new Promise(res => {
     const m = openModal(`<header><h2>Confirmar</h2></header><div class="body"><p style="margin:0">${msg}</p></div>
@@ -828,7 +836,7 @@ function vBiblioteca(){
   const toolsMenu = `<details class="bib-tools">
     <summary class="btn">Importar / Ferramentas ▾</summary>
     <div class="bib-tools-menu" role="menu">
-      ${assets ? `<button type="button" class="btn ghost" role="menuitem" data-act="import-pasta" title="Escolha a pasta com uma subpasta por referência: cria os artigos, associa o folder.jpg e carrega o Excel LISTA DE CORTE">Importar pasta de referências</button>` : ""}
+      ${assets ? `<button type="button" class="btn ghost" role="menuitem" data-act="import-pasta" title="Escolha a pasta com uma subpasta por referência para importar listas de corte e desenhos">Importar pasta de referências</button>` : ""}
       <button type="button" class="btn ghost" role="menuitem" data-act="import-artigos">Importar Excel</button>
       <button type="button" class="btn ghost" role="menuitem" data-act="placas">Tipos de placa</button>
       <button type="button" class="btn ghost" role="menuitem" data-act="regras">Gama operatória automática</button>
@@ -2616,6 +2624,37 @@ async function lojaDrop(lojaId, dt){
     toast(`${n} referência(s) adicionadas a ${l.nome}.` + (nf ? ` ${nf} guardada(s) na lista fora da biblioteca (fim da página).` : ""));
   };
 }
+function confirmFolderCutLists(summary, choices){
+  const modified = new Intl.DateTimeFormat("pt-PT", {
+    day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit",
+  });
+  return new Promise(resolve => {
+    let selected = null;
+    const m = openModal(`<header><h2 id="folder-cut-title">Escolher listas de corte</h2></header>
+      <form class="folder-cut-list-form">
+        <div class="body">
+          <p>Escolha o ficheiro a usar em cada referência com várias listas de corte.</p>
+          ${choices.map(({ref, files, type}) => `<label class="clf">${esc(ref)} · ${type}
+            <select class="in" data-cut-list-choice required>
+              <option value="">Escolher ficheiro…</option>
+              ${files.map((file, i) => `<option value="${i}">${esc(file.name)} · ${modified.format(file.lastModified)}</option>`).join("")}
+            </select>
+          </label>`).join("")}
+          <p>${summary}</p>
+        </div>
+        <footer><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn pri">Importar</button></footer>
+      </form>`, "wide", () => resolve(selected));
+    m.setAttribute("aria-labelledby", "folder-cut-title");
+    const form = $("form", m);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!form.reportValidity()) return;
+      const controls = $$("[data-cut-list-choice]", form);
+      selected = new Map(choices.map(({ref, files}, i) => [ref, files[Number(controls[i].value)]]));
+      closeModal();
+    };
+  });
+}
 async function importPasta(files){
   if (!files.length) return;
   const refs = new Map();   // ref -> {pasta, img}
@@ -2627,9 +2666,9 @@ async function importPasta(files){
     if (parts.length < 3) continue;
     const pasta = parts[1], ref = refFromFolder(pasta);
     if (!ref) continue;
-    if (!refs.has(ref)) refs.set(ref, {pasta, img: null, xls: null, pdf: null, comps: [], gerais: [], progs: []});
+    if (!refs.has(ref)) refs.set(ref, {pasta, img: null, xls: [], pdf: [], comps: [], gerais: [], progs: []});
     // lista de corte em PDF "<código> - LISTA DE CORTE_Famo.pdf": tem prioridade sobre o Excel
-    if (parts.length === 3 && isListaPdf(parts[2])){ const cur = refs.get(ref).pdf; if (!cur || f.lastModified > cur.lastModified) refs.get(ref).pdf = f; continue; }
+    if (parts.length === 3 && isListaPdf(parts[2])){ refs.get(ref).pdf.push(f); continue; }
     // programas CNC: a extensão diz a máquina (PGMX UX200 · MPR LASER · PGM M600 · CIX BIESSE)
     { const ext = (parts[parts.length-1].match(/\.([a-z0-9]+)$/i) || [])[1]; if (ext && EXT_MAQ[ext.toLowerCase()]) refs.get(ref).progs.push(f); }
     // desenho geral: PDF cujo nome começa por "10." (ex.: 10.CLC122B3C.pdf)
@@ -2638,21 +2677,33 @@ async function importPasta(files){
     if (parts.length >= 3 && /\.(pdf|png|jpe?g)$/i.test(parts[parts.length-1]) && parts.slice(2).some(seg => /^0?3\.4/.test(seg))) refs.get(ref).comps.push(f);
     if (parts.length === 3 && /^folder\.(jpe?g|png)$/i.test(parts[2])) refs.get(ref).img = f;
     if (parts.length === 3 && /lista\s*de\s*corte/i.test(parts[2]) && /\.xls[xm]?$/i.test(parts[2]) && !/^~\$/.test(parts[2])){
-      const cur = refs.get(ref).xls;   // se houver vários, fica o mais recente
-      if (!cur || f.lastModified > cur.lastModified) refs.get(ref).xls = f;
+      refs.get(ref).xls.push(f);
     }
   }
   if (!refs.size) return toast("Não encontrei subpastas de referência dentro da pasta escolhida.");
   const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
   const comImg = [...refs.values()].filter(x => x.img).length;
-  const comPdf = [...refs.values()].filter(x => x.pdf).length;
-  const comXls = [...refs.values()].filter(x => x.xls && !x.pdf).length;
+  const comPdf = [...refs.values()].filter(x => x.pdf.length > 0).length;
+  const comXls = [...refs.values()].filter(x => !x.pdf.length && x.xls.length > 0).length;
   const nComps = [...refs.values()].reduce((s,x) => s + x.comps.length, 0);
   const nGerais = [...refs.values()].reduce((s,x) => s + x.gerais.length, 0);
   const nProgs = [...refs.values()].reduce((s,x) => s + x.progs.length, 0);
-  const X = [...refs.values()].some(x => x.xls) ? await needXLSX().catch(() => null) : null;
   const novos = [...refs.keys()].filter(r => !byRef[r.toLowerCase()]).length;
-  if (!await confirmBox(`Encontrei <b>${refs.size}</b> referências (${novos} novas, ${refs.size - novos} já na biblioteca) e <b>${comImg}</b> imagens “folder” <b>${comPdf}</b> listas de corte em PDF${comXls ? ` (+ <b>${comXls}</b> só em Excel)` : ""} e <b>${nComps}</b> desenhos de componentes (03.4) e <b>${nGerais}</b> desenhos gerais (10.) e <b>${nProgs}</b> programas CNC (.cix .pgm .mpr .pgmx).<br><br>Criar as referências em falta, associar as imagens, carregar as listas de corte e os desenhos de componentes? As listas de corte já existentes na app são substituídas pelas do PDF (ou do Excel, se não houver PDF). Os desenhos e imagens que estejam mais recentes na pasta substituem os da app.`, "Importar")) return;
+  const summary = `Encontrei <b>${refs.size}</b> referências (${novos} novas, ${refs.size - novos} já na biblioteca) e <b>${comImg}</b> imagens “folder” <b>${comPdf}</b> listas de corte em PDF${comXls ? ` (+ <b>${comXls}</b> só em Excel)` : ""} e <b>${nComps}</b> desenhos de componentes (03.4) e <b>${nGerais}</b> desenhos gerais (10.) e <b>${nProgs}</b> programas CNC (.cix .pgm .mpr .pgmx).<br><br>Criar as referências em falta, associar as imagens, carregar as listas de corte e os desenhos de componentes? As listas de corte já existentes na app são substituídas pelas do PDF (ou do Excel, se não houver PDF). Os desenhos e imagens que estejam mais recentes na pasta substituem os da app.`;
+  const choices = [];
+  for (const [ref, {pdf, xls}] of refs){
+    const files = pdf.length ? pdf : xls;
+    if (files.length > 1) choices.push({
+      ref, type: pdf.length ? "PDF" : "Excel",
+      files: files.sort((a, b) => b.lastModified - a.lastModified || a.name.localeCompare(b.name, "pt")),
+    });
+  }
+  let selected = new Map();
+  if (choices.length){
+    selected = await confirmFolderCutLists(summary, choices);
+    if (!selected) return;
+  } else if (!await confirmBox(summary, "Importar")) return;
+  const X = comXls ? await needXLSX().catch(() => null) : null;
   let available;
   try { available = await assets.available(); }
   catch(e){ return toast("Não foi possível verificar os ficheiros existentes. " + e.message); }
@@ -2686,12 +2737,13 @@ async function importPasta(files){
         if (fol){ if (fol.id !== r.id) velhos.push(fol.id); Object.assign(fol, {id: r.id, tamanho: r.sizeBytes, modificado: x.img.lastModified}); atual++; }
         else { a.desenhosGerais.unshift({id: r.id, nome: "folder", tipo: "img", tamanho: r.sizeBytes, modificado: x.img.lastModified}); imgs++; }
       } else if (x.img && fol && !fol.modificado) fol.modificado = x.img.lastModified;
-      const lf = x.pdf || x.xls;
-      if (lf && (x.pdf || X)){
+      const isPdf = x.pdf.length > 0;
+      const lf = selected.get(ref) ?? x.pdf[0] ?? x.xls[0];
+      if (lf && (isPdf || X)){
         try{
           let novas;
-          if (x.pdf) novas = rowsToCodes(await pdfListaRows(x.pdf));
-          else { const wb = await readWorkbook(X, x.xls, {cellDates:true}); novas = rowsToCodes(sheetRows(X, wb)); }
+          if (isPdf) novas = rowsToCodes(await pdfListaRows(lf));
+          else { const wb = await readWorkbook(X, lf, {cellDates:true}); novas = rowsToCodes(sheetRows(X, wb)); }
           if (novas.length){
             const meta = novas.meta || {};
             const config = platform.routing();
@@ -2705,7 +2757,7 @@ async function importPasta(files){
           } else erros.push(ref + ": lista de corte sem linhas reconhecidas");
         }catch(e){ erros.push(ref + ": não consegui ler " + lf.name + " (" + e.message + ")"); }
       }
-      if (lf && !x.pdf && !X) erros.push(ref + ": biblioteca Excel indisponível; lista não alterada");
+      if (lf && !isPdf && !X) erros.push(ref + ": biblioteca Excel indisponível; lista não alterada");
       if (x.progs.length && (a.codigos||[]).length){
         const pecas = a.codigos.map(r => r.peca).filter(Boolean);
         for (const f of x.progs){
@@ -3390,6 +3442,7 @@ return {
     for (const timer of timers) clearTimeout(timer);
     $("#choice-root")?.remove();
     $(".toast")?.remove();
+    dismissModal();
     putMarkup($("#modal-root"), "");
     putMarkup($("#viewer-root"), "");
   },

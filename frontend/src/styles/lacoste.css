@@ -157,6 +157,7 @@ tr.row-env td{background:var(--ok-soft)!important}
 .mback{position:fixed;inset:0;background:rgba(10,15,12,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;z-index:50;overflow:auto}
 .modal{background:var(--surface);border-radius:10px;width:100%;max-width:560px;box-shadow:0 20px 60px rgba(0,0,0,.3);display:flex;flex-direction:column}
 .modal.wide{max-width:900px}
+.folder-cut-list-form{display:flex;flex-direction:column;flex:1;min-width:0}
 .modal.view{max-width:1300px;background:var(--surface)}
 .modal header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
 .modal header h2{flex:1}

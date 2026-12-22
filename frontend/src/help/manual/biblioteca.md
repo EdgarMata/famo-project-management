@@ -22,7 +22,7 @@ A imagem `folder.jpg`, `folder.jpeg` ou `folder.png` na pasta da referência pod
 
 O ficheiro deve estar diretamente na pasta da referência e conter **lista de corte** no nome. São reconhecidos PDF, `.xls`, `.xlsx` e `.xlsm`; ficheiros Excel temporários cujo nome começa por `~$` são ignorados.
 
-Se houver vários ficheiros do mesmo tipo, é escolhido o que tiver a data de modificação mais recente. Um PDF reconhecido tem prioridade sobre o Excel, mesmo quando o Excel é mais recente. Se a leitura do PDF falhar, a aplicação apresenta o problema e não tenta automaticamente o Excel.
+Se houver vários PDFs para uma referência, escolha um na janela de importação. Quando não houver PDF e houver vários ficheiros Excel, faça a mesma escolha. Cada opção identifica o ficheiro e a data de modificação. Se a leitura do PDF escolhido falhar, a aplicação apresenta o problema e não tenta automaticamente o Excel.
 
 No Excel é usada a primeira folha com **corte** no nome; se não existir, é usada a primeira folha. A lista existente pode ser substituída pela lista importada: reveja a seleção e o resultado antes de continuar.
 
