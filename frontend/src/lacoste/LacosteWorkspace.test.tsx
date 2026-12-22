@@ -60,6 +60,18 @@ it('mantém o contexto ao carregar a página de ajuda diretamente e evita origen
   expect(screen.getByRole('link', { name: 'Voltar à página anterior' })).toHaveAttribute('href', '#lojas');
 });
 
+it('apresenta o logótipo FAMO no cabeçalho da lista de corte', async () => {
+  window.history.replaceState(null, '', '/#artigo-a1');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(populatedSnapshot)));
+  const user = userEvent.setup();
+  render(<ThemeProvider><LacosteWorkspace identity={connectionIdentity} onLogout={vi.fn()} /></ThemeProvider>);
+
+  await user.click(await screen.findByRole('tab', { name: /Lista de corte/ }));
+  const logo = within(screen.getByRole('main')).getByRole('img', { name: 'FAMO' });
+  expect(logo).toBeVisible();
+  expect(logo).toHaveTextContent('');
+});
+
 it('mostra o utilizador e os seus perfis no topo e atualiza-os durante a sessão', async () => {
   vi.useFakeTimers();
   try {
