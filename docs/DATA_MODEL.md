@@ -166,7 +166,7 @@ Estados: uploaded, parsed, validation_failed, ready, committed, cancelled. Confo
 
 Percursos técnicos são grafos acíclicos; operações repetidas têm identificadores distintos. Localização real pertence à operação de trabalho, não à revisão do produto. Uma regra aplicada conserva a versão dos parâmetros. O primeiro perfil de exportação preserva as 12 colunas A–L da especificação funcional, incluindo LOJA, mesmo fora de projetos de retail até validação do otimizador.
 
-RF-CORTE-001: melamina, largura <120 mm e orla de topo → largura da tira = 2 × largura da peça + 10 mm; quantidade = ceil(necessidade/2). Exceções individuais autorizadas. A origem da largura (final ou base de corte), os campos de orla de topo e destino dos excedentes continuam em validação. A transformação não altera a revisão nem a necessidade comercial. O arredondamento por excesso é registado como regra atual no PRD, com validação industrial antes do uso real.
+RF-CORTE-001 segue a **D14** e a [FS-043](FUNCTIONAL_SPEC.md#fs-043--rf-corte-001-melaminas-estreitas-cpv): a largura final e a orla de topo em `L1` ou `L2` determinam a transformação, aplicável a qualquer material elegível. A transformação não altera a revisão nem a necessidade comercial. Conservar a versão da regra, a origem, as exceções autorizadas e a rastreabilidade do descarte do excedente; os detalhes operacionais e a validação industrial permanecem pendentes.
 
 ## 8. Libertação, necessidades e lotes (FS-041–043)
 
@@ -187,7 +187,7 @@ Uma libertação contém linhas concretas, mesmo quando iniciada pelo projeto ou
 
 Uma lista de corte pode consolidar linhas compatíveis; a associação `cut_plan_origin` conserva cada parcela. Se o otimizador exigir uma linha por origem, gerar essa representação sem mudar as necessidades. Uma exportação é um artefacto imutável; reexportar não duplica lote nem reservas.
 
-Exemplo: 5 peças de 80 mm → 3 tiras de 170 mm; `physical_cut_qty=3`, `expected_output_qty=6`, soma de `demand_qty=5`. A unidade física tira deve ser distinguida da peça final (por tipo de material intermédio, mesmo quando ambas usam unidade discreta). O excedente só existe como peça conforme após desfiamento confirmado.
+Exemplo conforme D14: 5 peças com largura final de 80 mm e orla de topo → 3 tiras de 170 mm; `physical_cut_qty=3`, `expected_output_qty=6` potenciais, soma de `demand_qty=5`. A unidade física tira deve ser distinguida da peça final (por tipo de material intermédio, mesmo quando ambas usam unidade discreta). O eventual excedente é identificado após desfiamento confirmado e descartado, sem aumentar a necessidade comercial.
 
 ### 8.1 Estados
 
@@ -238,11 +238,12 @@ Uma segunda submissão com a mesma chave e conteúdo devolve o resultado origina
 
 ### 9.3 Exemplo de corte e desfiamento
 
-| Evento | Tiras disponíveis | Peças conformes | Excedente conforme |
+| Evento | Tiras disponíveis | Peças conformes para a necessidade | Excedente conforme por descartar |
 |---|---:|---:|---:|
 | Corte de 3 tiras | 3 | 0 | 0 |
 | Desfiar 2 tiras, 4 OK | 1 | 4 | 0 |
 | Desfiar última tira, 2 OK | 0 | 5 | 1 |
+| Descartar excedente | 0 | 5 | 0 |
 
 Se a última tira produzir uma peça conforme e uma rejeitada, a necessidade fica satisfeita com 5 conformes e não existe excedente. Se produzir zero conformes, permanece necessidade de 1. Não creditar automaticamente duas peças por picagem de corte.
 
@@ -429,7 +430,7 @@ Sequência: importar cadastros, projetos e zonas; artigos e revisões; BOM/LM e 
 | DM-T03 | Revisão B libertada; criar C | Trabalho B e documentos intactos |
 | DM-T04 | Duas libertações concorrentes de 8 para pedido 10 | Nunca libertar 16 |
 | DM-T05 | Exportar lote duas vezes | Nenhuma nova reserva ou ordem |
-| DM-T06 | 5 melaminas de 80 mm com orla de topo | 3 tiras de 170 mm; 5 necessárias; excedente após desfiar |
+| DM-T06 | 5 peças de 80 mm finais com orla de topo | 3 tiras de 170 mm; 5 necessárias; eventual excedente identificado e descartado após desfiar |
 | DM-T07 | Largura 120 mm ou exceção | Não aplicar regra padrão |
 | DM-T08 | Repetir picagem com mesma chave | Um evento e um efeito material |
 | DM-T09 | Bloquear lateral | Estrutura metálica continua; montagem dependente aguarda |
@@ -455,7 +456,7 @@ Testes complementam os cenários da especificação funcional e não substituem 
 |---|---|---|
 | DM-V01 | Amostras Excel/LM, SolidWorks, WoodTools | Mapeamento de campos e identidade CAD |
 | DM-V02 | Formato real do otimizador, códigos, veio e LOJA | Perfil de exportação definitivo |
-| DM-V03 | Largura de referência, orla de topo, excedentes | Validação da regra de corte duplo |
+| DM-V03 | Sequência de desfiamento/orlagem, confirmação de peças conformes e registo do descarte | Validação operacional da D14; implementação FAM-033 |
 | DM-V04 | Cadastro real de setores/máquinas e percursos | Dados mestres e capacidades |
 | DM-V05 | Confirmação de componentes comprados sem NAV | Disponibilidade para montagem |
 | DM-V06 | Unidade de fornecimento individual vs agrupada | Granularidade de conteúdo e expedição |

@@ -101,15 +101,11 @@ No âmbito de **ENG-03**, e conforme decisão aprovada **D03**, o MVP v0.1.0 sup
 
 Conforme decisão aprovada **D04**, a libertação para fabrico só é considerada confirmada quando as necessidades e operações elegíveis estiverem efetivamente criadas e disponíveis para produção, preservando a ausência de aprovação intermédia obrigatória (PROD-02).
 
-#### Regra RF-CORTE-001 — Melaminas estreitas
+#### Regra RF-CORTE-001 — Peças estreitas
 
-Condições confirmadas: melamina, largura inferior a 120 mm e orla de topo. Cortar dois componentes em conjunto, com acréscimo total de 10 mm na largura, para posterior desfiamento.
+A **D14** aprova a regra para qualquer material elegível com orla de topo (`X` em `L1` ou `L2`), usando a largura final. A [FS-043](FUNCTIONAL_SPEC.md#fs-043--rf-corte-001-melaminas-estreitas-cpv) define os intervalos, as tiras, o descarte do excedente e os perfis autorizados a desligar a regra caso a caso. A largura final em falta, a zero ou inválida é sinalizada para revisão.
 
-`L_corte = 2 × L_peça + 10 mm`
-
-Arredondamento por excesso para quantidades ímpares: `Q_tiras = ceil(Q_peças / 2)`. Este comportamento foi registado como confirmado na discussão; validar com exemplos reais antes da implementação. As exceções são analisadas individualmente. Propõe-se preservar as dimensões técnicas originais, permitir a exclusão/ajuste manual da regra e registar a justificação. Confirmar se a largura de referência é a final ou a dimensão de corte anterior à transformação e quais os campos que identificam a orla de topo.
-
-A regra substitui a anterior lógica de 100 mm e 26 mm da aplicação Lacoste.
+A implementação futura deve preservar as dimensões técnicas originais e substituir a lógica Lacoste de 100 mm e 26 mm; essa lógica continua atualmente na aplicação. A FAM-033 implementa e testa a regra aprovada; a validação operacional e o ensaio formal no otimizador permanecem por realizar.
 
 #### Exportação de corte
 
@@ -234,7 +230,7 @@ Integração NAV/Business Central; APS e capacidade avançada; funcionamento off
 
 - Criar projeto multinível e reutilizar artigos sem misturar a árvore de localização com a BOM.
 - Libertar uma parte e iniciar fabrico sem libertar o restante projeto.
-- Validar exportação Excel num software de otimização real, incluindo melaminas estreitas e exceções.
+- Validar exportação Excel num software de otimização real, incluindo peças estreitas e exceções conforme D14.
 - Registar picagens em terminal Ubuntu e telemóvel sem duplicação de quantidades.
 - Bloquear um componente, manter restantes trabalhos disponíveis e criar tarefa técnica ou refabrico rastreável.
 - Transferir material nos dois sentidos e confirmar receção total ou parcial.
@@ -251,8 +247,8 @@ Metas quantitativas (redução de tempo, erros, retrabalho e esforço administra
 |---|---|
 | Infraestrutura | Confirmar alojamento, rede interna, acessos, segurança, backups e autorização de TI |
 | Importações | Obter exemplos reais de LM, SolidWorks e WoodTools; validar unidades, hierarquia e revisões |
-| Seccionadora | Confirmar formato, códigos de materiais, regras de transformação e teste de importação real |
-| Melaminas | Validar referência da largura, deteção de orla de topo, exceções e quantidade ímpar |
+| Seccionadora | Validar formato, códigos e implementação da transformação aprovada, e realizar o ensaio formal de importação real |
+| Peças estreitas | Clarificar a sequência de operações, a confirmação das peças conformes e os detalhes operacionais das exceções e do descarte segundo D14 |
 | Polos | Levantar setores, máquinas, percursos, dependências e responsáveis reais |
 | Terminais | Verificar browsers, resolução, sessões, rede e possibilidade de kiosk |
 | Identificação | Definir fichas/etiquetas, granularidade do código e tratamento após desfiamento |
