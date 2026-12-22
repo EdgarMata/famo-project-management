@@ -124,6 +124,8 @@ Cada projeto tem um nó raiz único, com parent_id nulo; os artigos associados d
 
 A BOM é um grafo dirigido acíclico de revisões. O mesmo filho pode aparecer em vários pais ou posições; não deduplicar linhas pela referência. A explosão percorre cada caminho e multiplica quantidades. Conforme decisão aprovada **D07**, o conteúdo técnico de uma revisão torna-se **imutável a partir da aprovação (`approved`)**, independentemente de já ter sido libertada ou utilizada em produção, abrangendo especificação de fabrico (`revision_manufacturing_spec`), orlas (`edge_spec`), BOM (`bom_line`) e associações documentais (`revision_document`); qualquer alteração técnica posterior exige uma nova revisão (`supersedes_id`). Uma revisão obsoleta permanece consultável. A versão do programa CNC é um documento versionado, não um caminho mutável.
 
+Na compatibilidade Lacoste, uma linha de projeto guarda o identificador da revisão técnica aprovada que lhe foi associada. Para uma linha sem aprovação comprovada, a migração preserva o conteúdo técnico disponível nessa altura numa captura imutável. Uma linha criada sem revisão aprovada recebe a mesma indicação ao ser associada ao artigo. A captura guarda os desenhos existentes por ID e é incluída com os anexos na cópia ZIP da aplicação. Uma referência já removida e sem conteúdo técnico recuperável mantém a linha e o seu histórico.
+
 ### 6.1 Exemplo
 
 ```mermaid

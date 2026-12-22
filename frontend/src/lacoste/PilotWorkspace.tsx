@@ -5,6 +5,7 @@ import {
 } from '../catalogue/api';
 import type { MarkSelection } from './MarkActions';
 import { createPickGestures, type PickGesture } from './pickGestures';
+import { fileUrl } from './platform';
 import { operationPoleBadge } from './routingRules';
 import type { WorkspaceModule } from './workspaceRoutes';
 
@@ -141,7 +142,9 @@ export function PilotWorkspace({ module, onLogout, markRevision, showMarks }: {
           {module === 'biblioteca' && item.description && <p>{item.description}</p>}
           {(module === 'biblioteca' || module === 'fabrico') && item.drawings.length > 0 &&
             <ul className="access-scopes">{item.drawings.map(drawing => <li key={drawing.id}>
-              <a href={`/api/v1/articles/${item.article_id}/documents/${drawing.id}`}
+              <a href={item.revision_id
+                ? `/api/v1/articles/${item.article_id}/revisions/${item.revision_id}/documents/${drawing.id}`
+                : fileUrl(drawing.id)}
                 target="_blank" rel="noreferrer">{drawing.name || 'Desenho'}</a>
             </li>)}</ul>}
           {module === 'biblioteca' && item.editable && <EditTechnical item={item} refresh={refresh} />}

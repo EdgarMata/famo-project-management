@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261219_0016" in current_head
+    assert "20261222_0017" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -267,19 +267,21 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
             "INSERT INTO user_invitation (id, email, token_digest, issued_at, expires_at, delivery) "
             "VALUES (:id, :email, :digest, now(), now() + interval '1 day', 'sent')"
         ), {"id": uuid4(), "email": "pendente@example.test", "digest": uuid4().hex + uuid4().hex})
+        # Insert only columns present in the old schema, not the current ORM's project_id.
+        session.execute(Article.__table__.insert().values(
+            id=article_id, lacoste_id="artigo-migracao", reference="MIGRACAO", name="Artigo de ensaio",
+            category="Ensaio", description="", dimensions="", furniture_quantity=1, revision="A",
+            updated_on=date(2026, 12, 13), assembly_steps=["montagem", "embalagem"],
+            lacoste_data={"codigos": [{"uid": "peca-migracao", "processo": ["corte", "polimento"]}]},
+        ))
         session.add_all([
-            Article(
-                id=article_id, lacoste_id="artigo-migracao", reference="MIGRACAO", name="Artigo de ensaio",
-                category="Ensaio", description="", dimensions="", furniture_quantity=1, revision="A",
-                updated_on=date(2026, 12, 13), assembly_steps=["montagem", "embalagem"],
-                lacoste_data={"codigos": [{"uid": "peca-migracao", "processo": ["corte", "polimento"]}]},
-                components=[Component(
-                    id=component_id, material=Material(name="MDF de ensaio", cut_group="MDF", kind="mdf"),
-                    position=1, code="P1", notes="", quantity=1, final_length=250, final_width=200,
-                    final_thickness=18, cut_length=250, cut_width=200, cut_thickness=18, cnc_program="",
-                    cnc_module="", cnc=False, edge_c1="", edge_c2="", edge_l1="", edge_l2="", grain="",
-                    steps=["corte", "polimento"],
-                )],
+            Component(
+                id=component_id, article_id=article_id,
+                material=Material(name="MDF de ensaio", cut_group="MDF", kind="mdf"),
+                position=1, code="P1", notes="", quantity=1, final_length=250, final_width=200,
+                final_thickness=18, cut_length=250, cut_width=200, cut_thickness=18, cnc_program="",
+                cnc_module="", cnc=False, edge_c1="", edge_c2="", edge_l1="", edge_l2="", grain="",
+                steps=["corte", "polimento"],
             ),
             OperationalRecord(
                 collection="lojas", id="loja-migracao",
@@ -316,8 +318,16 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     run_alembic("upgrade", "20261218_0013")
     assert "20261218_0013" in run_alembic("current")
     run_alembic("upgrade", "head")
-    assert "20261219_0016" in run_alembic("current")
+    assert "20261222_0017" in run_alembic("current")
     with pg_engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT revision_code, status FROM catalog_article_revision WHERE article_id = :article_id"
+        ), {"article_id": article_id}).one() == ("A", "draft")
+        article_hash = conn.execute(text(
+            "SELECT md5(jsonb_agg(to_jsonb(row_data) - 'project_id' ORDER BY id)::text) "
+            "FROM catalog_article AS row_data"
+        )).scalar_one()
+        assert article_hash == before_upgrade[1][1]
         assert conn.execute(text(
             "SELECT count(*) FROM user_account WHERE NOT must_change_password AND created_by IS NULL"
         )).scalar_one() == 2
@@ -335,6 +345,20 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
         )).one() == invitations_before
 
     with pg_engine.connect() as conn:
+        captured = conn.execute(text(
+            "SELECT work.data->'itens'->0 AS item, captured.snapshot "
+            "FROM lacoste_record AS work JOIN catalog_legacy_snapshot AS captured "
+            "ON captured.id = (work.data->'itens'->0->>'legacySnapshotId')::uuid "
+            "WHERE work.id = 'loja-migracao'"
+        )).one()
+        assert captured.item["uid"] == "item-migracao"
+        assert "revisionId" not in captured.item
+        assert captured.snapshot["workspace"]["codigos"][0]["uid"] == "peca-migracao"
+        assert captured.snapshot["article"]["id"] == str(article_id)
+        assert conn.execute(text(
+            "SELECT data->'comps'->'peca-migracao'->>'por' FROM lacoste_record "
+            "WHERE collection='picagens' AND id='loja-migracao~item-migracao~corte'"
+        )).scalar_one() == str(operator_id)
         assert conn.execute(text("SELECT count(*) FROM pilot_operational_admin")).scalar_one() == 0
         assert {role: allowed for role, allowed in conn.execute(text(
             "SELECT role, allowed FROM pilot_role_permission WHERE action = 'marks.record_all'"

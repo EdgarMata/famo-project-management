@@ -15,12 +15,14 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.modules.catalog.models import Blob, Document
-from app.modules.catalog.storage import MAX_DRAWING_BYTES, collect_unused_files, drawing_media_type, write_asset
+from app.modules.catalog.models import ArticleRevision, Blob, Document, LegacyArticleSnapshot, RevisionDocument
+from app.modules.catalog.schemas import RevisionRead
+from app.modules.catalog.storage import MAX_DRAWING_BYTES, collect_unused_files, drawing_media_type, historic_document, write_asset
 from app.modules.identity.dependencies import (
     get_access, get_app_settings, get_current_user, require_csrf, require_customer_manager,
     require_project_type_manager, require_superadmin,
 )
+from app.modules.identity.models import UserAccount
 from app.modules.identity.permissions import Access, forbidden
 from app.modules.lacoste import service
 from app.modules.lacoste.customers import CustomerUpdate, customer_snapshot, save_customers
@@ -78,6 +80,9 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
         for record in data["collections"]["artigos"]:
             record["data"].pop("desenhosGerais", None)
             record["data"].pop("componentes", None)
+        for article in data["revision_articles"].values():
+            article.pop("desenhosGerais", None)
+            article.pop("componentes", None)
     body = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     etag = '"' + sha256(body).hexdigest() + '"'
     headers = {"Cache-Control": "private, no-store", "ETag": etag}
@@ -89,9 +94,16 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
 @router.get("/backup/snapshot", dependencies=[Depends(require_superadmin)])
 def backup_snapshot(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
-    return service.snapshot(db) | {
+    snapshot = service.snapshot(db)
+    return snapshot | {
         "project_type_settings": type_snapshot(db),
         "customer_settings": customer_snapshot(db),
+        "revisions": [RevisionRead.model_validate(row).model_dump(mode="json")
+                      for row in db.scalars(select(ArticleRevision))],
+        "legacy_snapshots": [{"id": row.id, "article_id": row.article_id, "snapshot": row.snapshot}
+                             for row in db.scalars(select(LegacyArticleSnapshot).where(
+                                 LegacyArticleSnapshot.id.in_(list(snapshot["revision_articles"]))
+                             ))],
     }
 
 
@@ -205,7 +217,7 @@ def save_record(collection: Collection, key: str, data: dict, require_project_ty
     else:
         protect_scoped_records(db, access, [record])
         service.import_records(db, ImportInput(records=[record], replace=True), Path(settings.document_storage_path),
-                               require_project_type=require_project_type, restoring=False)
+                               require_project_type=require_project_type, restoring=False, actor_id=access.user.id)
     return Response(status_code=204)
 
 
@@ -232,8 +244,9 @@ def remove_record(collection: Collection, key: str,
 
 @router.post("/import/docs", dependencies=backup_only)
 def import_docs(payload: ImportInput, db: Session = Depends(get_db_session),
-                settings: Settings = Depends(get_app_settings)) -> dict:
-    return service.import_records(db, payload, Path(settings.document_storage_path))
+                settings: Settings = Depends(get_app_settings),
+                user: UserAccount = Depends(require_superadmin)) -> dict:
+    return service.import_records(db, payload, Path(settings.document_storage_path), actor_id=user.id)
 
 
 @router.get("/assets", dependencies=[Depends(require_superadmin)])
@@ -247,10 +260,19 @@ def list_assets(db: Session = Depends(get_db_session), settings: Settings = Depe
     ]
 
 
-def _store_upload(db: Session, root: Path, key: str, filename: str, content: bytes) -> dict:
+def _store_upload(db: Session, root: Path, key: str, filename: str, content: bytes, backup: bool) -> dict:
     mime = drawing_media_type(content)
     service.lock_workspace(db)
     blob = create_blob(db, key)
+    target = root / str(blob.id)
+    if db.scalar(select(historic_document(blob.id))):
+        missing_placeholder = backup and blob.size_bytes is None and not target.exists()
+        approved_document = select(RevisionDocument.blob_id).where(RevisionDocument.blob_id == blob.id).exists()
+        if not missing_placeholder or db.scalar(select(approved_document)):
+            raise AppError(
+                status_code=409, code="revision_document_immutable",
+                message="O desenho está preservado no histórico e não pode ser substituído.",
+            )
     # A staged upload can temporarily have no article. Do not collect it before linking.
     blob.retain_until = datetime.now(UTC) + timedelta(hours=1)
     blob.lacoste_mime = mime
@@ -259,7 +281,7 @@ def _store_upload(db: Session, root: Path, key: str, filename: str, content: byt
     db.execute(update(Document).where(Document.id == blob.id).values(media_type=mime))
     db.flush()
     try:
-        write_asset(root / str(blob.id), content)
+        write_asset(target, content)
     except OSError as error:
         raise AppError(status_code=507, code="quota_or_state", message="armazenamento cheio") from error
     db.commit()
@@ -278,7 +300,8 @@ async def upload_asset(key: str, request: Request, x_file_name: str = Header(def
         if len(data) + len(chunk) > MAX_DRAWING_BYTES:
             raise AppError(status_code=413, code="too_large", message="ficheiro acima de 20 MB")
         data.extend(chunk)
-    return await run_in_threadpool(_store_upload, db, Path(settings.document_storage_path), key, filename, bytes(data))
+    backup = "/backup/assets/" in request.url.path
+    return await run_in_threadpool(_store_upload, db, Path(settings.document_storage_path), key, filename, bytes(data), backup)
 
 
 @router.get("/assets/{key}")

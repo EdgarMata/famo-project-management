@@ -15,6 +15,7 @@ import { ProjectZonesPage } from './ProjectZonesPage';
 import type { PickGesture } from './pickGestures';
 import { SettingsPage } from './RoutingSettings';
 import { FutureWorkspacePage, ImportWizardPreview, ModuleSectionLinks, WorkspacePageFrame } from './WorkspacePages';
+import { RevisionsPage } from './RevisionsPage';
 import { TopBarTitleContext } from './topBarTitle';
 import { renderMarkup } from './markup';
 import { createPlatform, fileUrl, type Platform } from './platform';
@@ -423,7 +424,11 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
     content = <HelpPage key={helpOrigin} origin={helpOrigin} />;
   } else if (page.kind === 'future') {
     pageTitle = futurePageTitles[page.area];
-    content = page.area === 'lojas-zonas' && legacyView
+    content = page.area === 'biblioteca' && legacyView
+      ? <RevisionsPage workspaceId={new URLSearchParams(hash.split('?')[1]).get('artigo')}
+          canEdit={identity.is_superadmin || hasGlobal('technical.edit')}
+          canApprove={identity.is_superadmin || hasGlobal('revision.validate')} refresh={refreshSettings} />
+      : page.area === 'lojas-zonas' && legacyView
       ? <ProjectZonesPage canWrite={identity.is_superadmin || hasGlobal('projects.zones') || hasGlobal('projects.edit') || (initialIdentity.profile_actions === undefined && identity.can_write_articles)} refresh={refreshSettings} />
       : <FutureWorkspacePage area={page.area} />;
   } else if (page.kind === 'import-preview' ? canPreviewImport

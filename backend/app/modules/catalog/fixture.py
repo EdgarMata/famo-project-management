@@ -100,13 +100,16 @@ def seed_catalogue(settings: Settings) -> None:
         with transactional_session(create_session_factory(engine)) as db:
             db.execute(text("SELECT pg_advisory_xact_lock(160012)"))
             if db.get(Article, article_id) is None:
-                db.add(Article(
+                article = Article(
                     id=article_id, reference="FAM016A-001", name="Armário de ensaio",
                     category="Mobiliário", description="Amostra sintética para consulta.",
                     dimensions="800 × 420 × 600 mm", furniture_quantity=1,
                     list_date=date(2026, 12, 12), updated_on=date(2026, 12, 12), revision="01",
                     assembly_steps=["montagem", "embalagem"],
-                ))
+                )
+                db.add(article)
+                from app.modules.catalog.revisions import initial_draft
+                initial_draft(db, article, None)
                 if db.get(Material, material_id) is None:
                     db.add(Material(
                         id=material_id, name="Melamina 19 mm",

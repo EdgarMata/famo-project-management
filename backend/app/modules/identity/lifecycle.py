@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.modules.catalog.models import ArticleRevision
 from app.modules.identity.models import AuditEvent, AuthSession, UserAccount, UserInvitation
 from app.modules.identity.permissions import PermissionChange, forbidden, lock_access_changes
 from app.modules.identity.service import revoke_user_sessions
@@ -45,6 +46,9 @@ def deletion_reason(db: Session, user: UserAccount) -> str | None:
         (exists().where(MarkEvent.actor_id == user.id), "Tem histórico de picagens."),
         (exists().where(OperationPole.assigned_by == user.id), "Atribuiu polos a operações."),
         (exists().where(PermissionChange.changed_by == user.id), "Alterou permissões."),
+        (exists().where(
+            (ArticleRevision.created_by == user.id) | (ArticleRevision.approved_by == user.id)
+        ), "Tem histórico de revisões técnicas."),
         (exists().where(AuditEvent.actor_id == user.id), "Executou ações administrativas auditadas."),
         (exists().where(UserAccount.created_by == user.id), "Criou outras contas."),
         (exists().where(UserInvitation.accepted_user_id == user.id), "Aceitou um convite."),

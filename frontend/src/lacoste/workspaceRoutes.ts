@@ -61,7 +61,7 @@ export type WorkspacePage =
 
 export function workspacePage(hash: string): WorkspacePage | undefined {
   if (hash === '#ajuda' || hash.startsWith('#ajuda?')) return { kind: 'help' };
-  switch (hash.slice(1)) {
+  switch (hash.slice(1).split('?')[0]) {
     case 'administracao':
     case 'administracao/convites': return { kind: 'admin', section: 'convites' };
     case 'administracao/utilizadores': return { kind: 'admin', section: 'utilizadores' };

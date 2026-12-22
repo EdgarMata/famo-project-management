@@ -1,6 +1,6 @@
 """Public read models. Storage paths stay internal."""
 
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -49,7 +49,9 @@ class ComponentRead(ReadModel):
 
 class ArticleCard(ReadModel):
     id: UUID
+    workspace_id: str
     reference: str
+    project_id: str | None
     name: str
     category: str
     description: str
@@ -67,6 +69,7 @@ class ArticleWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     reference: str = Field(min_length=1, max_length=64)
+    project_id: str | None = Field(default=None, min_length=1, max_length=500)
     name: str = Field(min_length=1, max_length=180)
     category: str = Field(default="", max_length=100)
     description: str = Field(default="", max_length=10000)
@@ -76,6 +79,7 @@ class ArticleWrite(BaseModel):
 class ArticleRead(ReadModel):
     id: UUID
     reference: str
+    project_id: str | None
     name: str
     category: str
     description: str
@@ -87,3 +91,22 @@ class ArticleRead(ReadModel):
     assembly_steps: list[str]
     components: list[ComponentRead]
     documents: list[DocumentRead]
+
+
+class RevisionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    revision_code: str = Field(min_length=1, max_length=32)
+
+
+class RevisionRead(ReadModel):
+    id: UUID
+    article_id: UUID
+    revision_code: str
+    status: str
+    supersedes_id: UUID | None
+    created_by: UUID | None
+    created_at: datetime
+    approved_by: UUID | None
+    approved_at: datetime | None
+    snapshot: dict | None

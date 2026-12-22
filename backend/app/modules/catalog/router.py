@@ -13,11 +13,14 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.modules.catalog import drawings, service
-from app.modules.catalog.models import Article, Blob, Document
-from app.modules.catalog.schemas import ArticleCard, ArticleRead, ArticleWrite, DocumentRead, DrawingName
+from app.modules.catalog import drawings, revisions, service
+from app.modules.catalog.models import Article, ArticleRevision, Blob, Document, RevisionDocument
+from app.modules.catalog.schemas import (
+    ArticleCard, ArticleRead, ArticleWrite, DocumentRead, DrawingName, RevisionCreate, RevisionRead,
+)
 from app.modules.catalog.storage import MAX_DRAWING_BYTES
 from app.modules.identity.permissions import Access, forbidden
+from app.modules.identity.models import UserAccount
 from app.modules.lacoste.service import lock_workspace
 from app.modules.identity.dependencies import (
     get_access, get_app_settings, get_current_user, require_csrf,
@@ -46,7 +49,9 @@ def list_articles(response: Response, db: Session = Depends(get_db_session), acc
         thumbnail = next((doc for doc in article.documents if doc.kind != "component" and access.drawing_allowed(doc)), None)
         result.append(ArticleCard(
             id=article.id,
+            workspace_id=article.lacoste_id or str(article.id),
             reference=article.reference,
+            project_id=article.project_id,
             name=article.name,
             category=article.category,
             description=article.description,
@@ -85,10 +90,12 @@ def get_article(article_id: UUID, response: Response, db: Session = Depends(get_
 
 @router.post("", status_code=201, response_model=ArticleRead, dependencies=editor_only)
 def create_article(
-    fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session)
+    fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session),
+    user: UserAccount = Depends(get_current_user),
 ) -> ArticleRead:
     response.headers.update(private_headers)
-    return service.create_article(db, fields)
+    lock_workspace(db)
+    return service.create_article(db, fields, user.id)
 
 
 @router.put("/{article_id}", response_model=ArticleRead, dependencies=[Depends(require_csrf)])
@@ -104,10 +111,12 @@ def edit_article(article_id: UUID, fields: ArticleWrite, response: Response, db:
 
 @router.post("/{article_id}/duplicate", status_code=201, response_model=ArticleRead, dependencies=editor_only)
 def duplicate_article(
-    article_id: UUID, fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session)
+    article_id: UUID, fields: ArticleWrite, response: Response, db: Session = Depends(get_db_session),
+    user: UserAccount = Depends(get_current_user),
 ) -> ArticleRead:
     response.headers.update(private_headers)
-    return service.duplicate_article(db, article_id, fields)
+    lock_workspace(db)
+    return service.duplicate_article(db, article_id, fields, user.id)
 
 
 @router.delete("/{article_id}", status_code=204, dependencies=editor_only)
@@ -116,6 +125,7 @@ def delete_article(
     db: Session = Depends(get_db_session),
     settings: Settings = Depends(get_app_settings),
 ) -> Response:
+    lock_workspace(db)
     service.delete_article(db, article_id, Path(settings.document_storage_path))
     return Response(status_code=204, headers=private_headers)
 
@@ -170,6 +180,7 @@ async def upload_drawing(
             raise AppError(status_code=413, code="too_large", message="ficheiro acima de 20 MB")
         data.extend(chunk)
     response.headers.update(private_headers)
+    lock_workspace(db)
     return await run_in_threadpool(
         drawings.add_drawing, db, article_id, kind, filename, bytes(data), Path(settings.document_storage_path)
     )
@@ -181,6 +192,7 @@ def rename_drawing(
     db: Session = Depends(get_db_session),
 ) -> ArticleRead:
     response.headers.update(private_headers)
+    lock_workspace(db)
     return drawings.rename_drawing(db, article_id, document_id, fields.name)
 
 
@@ -189,6 +201,7 @@ def move_drawing_forward(
     article_id: UUID, document_id: UUID, response: Response, db: Session = Depends(get_db_session),
 ) -> ArticleRead:
     response.headers.update(private_headers)
+    lock_workspace(db)
     return drawings.move_drawing_forward(db, article_id, document_id)
 
 
@@ -198,4 +211,80 @@ def remove_drawing(
     db: Session = Depends(get_db_session), settings: Settings = Depends(get_app_settings),
 ) -> ArticleRead:
     response.headers.update(private_headers)
+    lock_workspace(db)
     return drawings.remove_drawing(db, article_id, document_id, Path(settings.document_storage_path))
+
+
+def revision_read(revision: ArticleRevision, access: Access) -> RevisionRead:
+    payload = RevisionRead.model_validate(revision)
+    if payload.snapshot and not access.global_action("drawings.read"):
+        snapshot = dict(payload.snapshot)
+        snapshot["article"] = {**snapshot["article"], "documents": []}
+        snapshot["workspace"] = {
+            key: value for key, value in snapshot["workspace"].items()
+            if key not in {"desenhosGerais", "componentes"}
+        }
+        payload.snapshot = snapshot
+    return payload
+
+
+@router.get("/{article_id}/revisions", response_model=list[RevisionRead])
+def list_revisions(article_id: UUID, response: Response, db: Session = Depends(get_db_session),
+                   access: Access = Depends(get_access)) -> list[RevisionRead]:
+    response.headers.update(private_headers)
+    visible_article(db, access, article_id)
+    return [revision_read(row, access) for row in revisions.list_revisions(db, article_id)]
+
+
+@router.get("/{article_id}/revisions/{revision_id}", response_model=RevisionRead)
+def get_revision(article_id: UUID, revision_id: UUID, response: Response, db: Session = Depends(get_db_session),
+                 access: Access = Depends(get_access)) -> RevisionRead:
+    response.headers.update(private_headers)
+    visible_article(db, access, article_id)
+    return revision_read(revisions.find_revision(db, article_id, revision_id), access)
+
+
+@router.post("/{article_id}/revisions", status_code=201, response_model=RevisionRead,
+             dependencies=[Depends(require_csrf)])
+def create_revision(article_id: UUID, fields: RevisionCreate, response: Response,
+                    db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> RevisionRead:
+    response.headers.update(private_headers)
+    access.require_article_edit(article_id)
+    return revision_read(revisions.create_draft(db, article_id, fields.revision_code, access.user.id), access)
+
+
+@router.post("/{article_id}/revisions/{revision_id}/approve", response_model=RevisionRead,
+             dependencies=[Depends(require_csrf)])
+def approve_revision(article_id: UUID, revision_id: UUID, response: Response,
+                     db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> RevisionRead:
+    response.headers.update(private_headers)
+    if not access.global_action("revision.validate"):
+        raise forbidden()
+    visible_article(db, access, article_id)
+    return revision_read(revisions.approve(db, article_id, revision_id, access.user.id), access)
+
+
+@router.get("/{article_id}/revisions/{revision_id}/documents/{document_id}")
+def get_revision_document(article_id: UUID, revision_id: UUID, document_id: UUID,
+                          db: Session = Depends(get_db_session),
+                          settings: Settings = Depends(get_app_settings),
+                          access: Access = Depends(get_access)) -> FileResponse:
+    visible_article(db, access, article_id)
+    if not access.global_action("drawings.read"):
+        raise forbidden()
+    revision = revisions.find_revision(db, article_id, revision_id)
+    blob = db.scalar(
+        select(Blob).join(RevisionDocument, RevisionDocument.blob_id == Blob.id)
+        .where(RevisionDocument.revision_id == revision_id, Blob.id == document_id)
+        .with_for_update(read=True, of=Blob)
+    )
+    documents = revision.snapshot["article"]["documents"] if revision.snapshot else []
+    document = next((row for row in documents if row["id"] == str(document_id)), None)
+    path = Path(settings.document_storage_path) / str(document_id)
+    if blob is None or document is None or not path.is_file():
+        raise AppError(status_code=404, code="document_not_found", message="Desenho não encontrado.")
+    return FileResponse(
+        path, media_type=document["media_type"], filename=blob.original_name or document["name"],
+        content_disposition_type="inline",
+        headers={**private_headers, "X-Content-Type-Options": "nosniff"},
+    )

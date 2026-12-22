@@ -1,5 +1,6 @@
 """Lacoste exchange data at the SQL and HTTP boundary."""
 
+from datetime import datetime
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -13,7 +14,7 @@ Collection = Literal["artigos", "lojas", "picagens", "envios"]
 COLLECTIONS = ("artigos", "lojas", "picagens", "envios")
 
 
-def check_id(value: str) -> str:
+def check_id(value: object) -> str:
     if (
         not isinstance(value, str) or not 1 <= len(value) <= 500
         or value in {".", "..", "__proto__", "prototype", "constructor"}
@@ -44,6 +45,29 @@ class RecordInput(BaseModel):
         return check_id(value)
 
 
+class RevisionBackup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    article_id: UUID
+    revision_code: str = Field(min_length=1, max_length=32)
+    status: Literal["draft", "approved", "obsolete"]
+    supersedes_id: UUID | None
+    created_by: UUID | None
+    created_at: datetime
+    approved_by: UUID | None
+    approved_at: datetime | None
+    snapshot: dict | None
+
+
+class LegacySnapshotBackup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    article_id: UUID
+    snapshot: dict
+
+
 class ImportInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -51,6 +75,8 @@ class ImportInput(BaseModel):
     replace: bool = False
     project_type_settings: ProjectTypes | None = None
     customer_settings: Customers | None = None
+    revisions: list[RevisionBackup] | None = None
+    legacy_snapshots: list[LegacySnapshotBackup] | None = None
 
 
 class ProfileInput(BaseModel):
