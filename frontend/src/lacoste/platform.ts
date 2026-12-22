@@ -1,4 +1,4 @@
-import type { Identity } from '../catalogue/api';
+import type { ArticleRevision, Identity } from '../catalogue/api';
 import { eligibleOperationPoles, type RoutingSettings } from './routingRules';
 
 export type Collection = 'artigos' | 'lojas' | 'picagens' | 'envios';
@@ -9,12 +9,21 @@ export interface ProjectTypeSettings { revision: number; types: ProjectType[] }
 export interface Customer { id: string; name: string; active: boolean }
 export interface CustomerSettings { revision: number; customers: Customer[] }
 
+export interface LegacyArticleSnapshot {
+  id: string;
+  article_id: string;
+  snapshot: { workspace: Record<string, unknown> };
+}
+
 export interface Snapshot {
   collections: Record<Collection, ExchangeRecord[]>;
   project_types?: ProjectType[];
   project_type_settings?: ProjectTypeSettings;
   customers?: Customer[];
   customer_settings?: CustomerSettings;
+  revisions?: ArticleRevision[];
+  legacy_snapshots?: LegacyArticleSnapshot[];
+  revision_articles?: Record<string, Record<string, unknown>>;
   project_poles?: Record<string, string>;
   routing?: RoutingSettings;
   operation_poles?: Record<string, Record<string, Record<string, string>>>;
@@ -169,6 +178,8 @@ export function createPlatform(identity: Identity, onUnauthorized: () => void) {
     customers: () => state?.customers ?? [],
     projectPole: (id: string) => state?.project_poles?.[id],
     routing: () => state?.routing,
+    revisionArticle: (id: string) => state?.revision_articles?.[id],
+    hasRevisionHistory: () => state?.revision_articles !== undefined,
     operationPole(project: string, item: string, sector: string) {
       const explicit = state?.operation_poles?.[project]?.[item]?.[sector];
       const eligible = eligibleOperationPoles(state?.routing, sector);

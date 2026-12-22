@@ -1,4 +1,5 @@
-import { backupFileUrl, collections, jsonRequest, type Collection, type CustomerSettings, type ExchangeRecord, type Platform, type ProjectTypeSettings, type Snapshot } from './platform';
+import { backupFileUrl, collections, jsonRequest, type Collection, type CustomerSettings, type ExchangeRecord, type LegacyArticleSnapshot, type Platform, type ProjectTypeSettings, type Snapshot } from './platform';
+import type { ArticleRevision } from '../catalogue/api';
 import { decodeText, readZip, safeId, zipStored, type ZipEntry } from './zip';
 
 interface BackupRecord extends ExchangeRecord { collection: Collection }
@@ -11,6 +12,8 @@ export interface Backup {
   records: BackupRecord[];
   projectTypeSettings?: Pick<ProjectTypeSettings, "types">;
   customerSettings?: Pick<CustomerSettings, "customers">;
+  revisions?: ArticleRevision[];
+  legacySnapshots?: LegacyArticleSnapshot[];
   files: { id: string; entry: ZipEntry }[];
   refs: Map<string, AssetRef>;
   existing: Set<string>;
@@ -25,9 +28,11 @@ function array(value: unknown): Record<string, unknown>[] {
   return value;
 }
 
-function articleAssets(records: BackupRecord[]) {
+function articleAssets(records: BackupRecord[], revisions: ArticleRevision[] = [], legacy: LegacyArticleSnapshot[] = []) {
   const refs = new Map<string, AssetRef>();
-  for (const record of records) {
+  const history = [...revisions, ...legacy].flatMap((row): BackupRecord[] => row.snapshot
+    ? [{ collection: 'artigos', id: row.article_id, data: row.snapshot.workspace }] : []);
+  for (const record of [...records, ...history]) {
     if (record.collection !== 'artigos') continue;
     for (const field of ['desenhosGerais', 'componentes']) {
       for (const asset of array(record.data[field])) {
@@ -52,7 +57,29 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   const unique = new Set<string>();
   let projectTypeSettings: Backup["projectTypeSettings"];
   let customerSettings: Backup["customerSettings"];
+  let revisions: Backup["revisions"];
+  let legacySnapshots: Backup["legacySnapshots"];
   for (const entry of entries) {
+    if (/(?:^|\/)dados\/capturas-historicas\.json$/i.test(entry.name)) {
+      if (legacySnapshots) throw new Error('A cópia tem capturas históricas repetidas.');
+      const saved = JSON.parse(decodeText(await entry.bytes()));
+      if (!Array.isArray(saved) || !saved.every(row => row && safeId(row.id)
+          && safeId(row.article_id) && row.snapshot?.workspace)) {
+        throw new Error('Capturas históricas inválidas.');
+      }
+      legacySnapshots = saved;
+      continue;
+    }
+    if (/(?:^|\/)dados\/revisoes\.json$/i.test(entry.name)) {
+      if (revisions) throw new Error('A cópia tem históricos de revisões repetidos.');
+      const saved = JSON.parse(decodeText(await entry.bytes()));
+      if (!Array.isArray(saved) || !saved.every(row => row && typeof row === 'object'
+          && typeof row.id === 'string' && typeof row.article_id === 'string')) {
+        throw new Error('Histórico de revisões inválido.');
+      }
+      revisions = saved;
+      continue;
+    }
     if (/(?:^|\/)definicoes\/tipos-de-projeto\.json$/i.test(entry.name)) {
       if (projectTypeSettings) throw new Error("A cópia tem configurações de tipos repetidas.");
       const config = JSON.parse(decodeText(await entry.bytes()));
@@ -94,7 +121,7 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   ]);
   const existing = new Set(collections.flatMap(collection =>
     snapshot.collections[collection].map(record => collection + '/' + record.id)));
-  const refs = articleAssets(records);
+  const refs = articleAssets(records, revisions, legacySnapshots);
   const files = included.map(entry => {
     const id = (entry.name.split('/').pop() ?? '').replace(/\.[^.]+$/, '');
     if (!safeId(id) || !refs.has(id)) throw new Error('Ficheiro sem associação aos artigos: ' + entry.name);
@@ -103,7 +130,7 @@ export async function previewBackup(platform: Platform, file: File): Promise<Bac
   const archived = new Set(files.map(item => item.id));
   if (archived.size !== files.length) throw new Error('A cópia contém identificadores de ficheiro repetidos.');
   const missing = [...refs.keys()].filter(id => !available.has(id) && !archived.has(id));
-  return { records, projectTypeSettings, customerSettings, files, refs, existing, missing };
+  return { records, projectTypeSettings, customerSettings, revisions, legacySnapshots, files, refs, existing, missing };
 }
 
 export async function restoreBackup(platform: Platform, backup: Backup, replace: boolean, status: (text: string) => void) {
@@ -125,6 +152,8 @@ export async function restoreBackup(platform: Platform, backup: Backup, replace:
       records: backup.records,
       project_type_settings: backup.projectTypeSettings,
       customer_settings: backup.customerSettings,
+      revisions: backup.revisions,
+      legacy_snapshots: backup.legacySnapshots,
       replace,
     }),
   });
@@ -142,9 +171,11 @@ export async function exportBackup(platform: Platform, status: (text: string) =>
     entries.push({ name, bytes: encoder.encode(typeof value === 'string' ? value : JSON.stringify(value, null, 2)) });
   if (snapshot.project_type_settings) add("definicoes/tipos-de-projeto.json", { types: snapshot.project_type_settings.types });
   if (snapshot.customer_settings) add("definicoes/clientes.json", { customers: snapshot.customer_settings.customers });
+  if (snapshot.revisions) add('dados/revisoes.json', snapshot.revisions);
+  if (snapshot.legacy_snapshots?.length) add('dados/capturas-historicas.json', snapshot.legacy_snapshots);
   for (const record of records) add('dados/' + record.collection + '/' + record.id + '.json', record.data);
 
-  const refs = articleAssets(records);
+  const refs = articleAssets(records, snapshot.revisions, snapshot.legacy_snapshots);
   const manifest: (AssetRef & { resultado: string; erro: string | null; caminhoNoZip: string | null; sha256?: string; tamanhoDescarregado?: number })[] = [];
   const extensions: Record<string, string> = {
     'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -170,7 +201,7 @@ export async function exportBackup(platform: Platform, status: (text: string) =>
   const missing = manifest.filter(item => item.resultado !== 'ok');
   add('manifesto.json', manifest);
   add('ids_em_falta.txt', missing.map(item => item.assetId).join('\n'));
-  add('LEIAME.txt', 'Exportação da aplicação Gestão de Projectos da FAMO.\nOs IDs e relações originais foram preservados.');
+  add('LEIAME.txt', 'Exportação da aplicação Gestão de Projectos da FAMO.\nOs IDs e relações originais foram preservados.\nA reposição de revisões requer as contas dos respetivos autores.');
   platform.saveFile('gestao-projectos_' + new Date().toISOString().slice(0, 10) + '.zip', zipStored(entries));
   return { included: manifest.length - missing.length, missing: missing.length };
 }

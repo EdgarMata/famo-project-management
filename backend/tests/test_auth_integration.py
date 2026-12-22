@@ -1049,6 +1049,7 @@ def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_row
     from hashlib import sha256
 
     from app.modules.catalog.fixture import synthetic_pdf
+    from app.modules.catalog.models import LegacyArticleSnapshot
 
     settings = auth_settings.model_copy(update={"document_storage_path": str(tmp_path)})
     base = "/api/v1/lacoste"
@@ -1109,9 +1110,16 @@ def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_row
         snapshot = client.get(base + "/snapshot")
         assert client.get(base + "/snapshot", headers={"If-None-Match": snapshot.headers["ETag"]}).status_code == 304
         payload = snapshot.json()["collections"]
+        legacy_id = None
         for record in records:
-            saved = next(row for row in payload[record["collection"]] if row["id"] == record["id"])
-            assert saved["data"] == record["data"] or record["collection"] == "artigos"
+            saved = next(row for row in payload[record["collection"]] if row["id"] == record["id"])["data"]
+            if record["collection"] == "lojas":
+                row = saved["itens"][0]
+                legacy_id = row.pop("legacySnapshotId")
+                legacy = snapshot.json()["revision_articles"][legacy_id]
+                assert legacy["codigos"] == [cut_row]
+            assert saved == record["data"] or record["collection"] == "artigos"
+        assert legacy_id is not None
         article_snapshot = next(row["data"] for row in payload["artigos"] if row["id"] == article)
         assert article_snapshot["codigos"] == [cut_row]
         assert article_snapshot["componentes"] == source["componentes"]
@@ -1123,6 +1131,12 @@ def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_row
         again = client.post(base + "/import/docs", json={"records": records}, headers=admin)
         assert again.json() == {"written": 0, "skipped": 4}
         assert client.get(base + "/snapshot").json() == snapshot.json()
+        recovered = synthetic_pdf("Desenho recuperado", 200, 320)
+        missing_path = "/assets/componente-em-falta"
+        assert client.put(base + missing_path, content=recovered, headers=admin).status_code == 409
+        assert client.put(base + "/backup" + missing_path, content=recovered, headers=admin).status_code == 200
+        assert client.get(base + missing_path).content == recovered
+        assert client.put(base + "/backup" + missing_path, content=pdf, headers=admin).status_code == 409
 
         duplicate = {**source, "ref": "FAM016D-02", "nome": "Cópia sintética"}
         assert client.put(base + "/docs/artigos/copia-local", json=duplicate, headers=admin).status_code == 204
@@ -1138,10 +1152,16 @@ def test_lacoste_operational_import_preserves_ids_assets_and_removed_article_row
         assert client.post(base + "/import/docs", json={"records": records}, headers=reader).status_code == 403
         admin = sign_in("superadmin")
         assert client.delete(base + "/docs/artigos/copia-local", headers=admin).status_code == 204
-        assert client.get(base + "/assets/" + asset).status_code == 404
+        # The article is gone, but the project still owns its technical evidence and drawing.
+        assert client.get(base + "/assets/" + asset).content == pdf
+        current = client.get(base + "/snapshot").json()
+        assert all(row["id"] != article for row in current["collections"]["artigos"])
+        assert current["revision_articles"][legacy_id]["codigos"] == [cut_row]
         for record in records[1:]:
             response = client.delete(base + "/docs/" + record["collection"] + "/" + record["id"], headers=admin)
             assert response.status_code == 204
+        with transactional_session(create_session_factory(auth_engine)) as db:
+            db.execute(delete(LegacyArticleSnapshot).where(LegacyArticleSnapshot.id == UUID(legacy_id)))
 
 
 @pytest.fixture()
@@ -2516,3 +2536,234 @@ def test_nine_roles_matrix_and_granular_enforcement(
                 headers=_invitation_headers(root),
                 json={"active": True, "assignments": []},
             )
+
+
+def test_article_scopes_revisions_and_immutable_drawings(
+    auth_engine: Engine, auth_settings: Settings, tmp_path,
+) -> None:
+    from app.modules.catalog.models import Article, Blob, LegacyArticleSnapshot
+    from app.modules.identity.permissions import RoleAssignment
+    from app.modules.lacoste.contract import internal_id
+
+    source = tmp_path / "source"
+    source.mkdir()
+    settings = auth_settings.model_copy(update={"document_storage_path": str(source)})
+    password = uuid4().hex
+    technical = _seed_user(auth_engine, settings, username="gt.revisoes", password=password)
+    viewer = _seed_user(auth_engine, settings, username="consulta.revisoes", password=password)
+    admin = _seed_user(auth_engine, settings, username="admin.revisoes", password=password, is_superadmin=True)
+    with transactional_session(create_session_factory(auth_engine)) as db:
+        db.add_all([
+            RoleAssignment(user_id=technical.id, role="technical", project="", pole="", sector=""),
+            RoleAssignment(user_id=viewer.id, role="viewer", project="", pole="", sector=""),
+        ])
+
+    app = create_app(settings)
+    gt, read_only, root = (TestClient(app) for _ in range(3))
+    for client, username in ((gt, "gt.revisoes"), (read_only, "consulta.revisoes"), (root, "admin.revisoes")):
+        assert _invitation_login(client, username, password).status_code == 200
+    headers = _invitation_headers(gt)
+    api = "/api/v1"
+    ids = []
+    blob_ids = []
+    legacy_id = None
+    projects = ("fam021-projeto-a", "fam021-projeto-b")
+    try:
+        for project in projects:
+            assert gt.put(f"{api}/lacoste/docs/lojas/{project}", headers=headers,
+                          json={"nome": project, "itens": []}).status_code == 204
+        # The hierarchy is an FAM-022 fixture: only independent identities/revisions are created here.
+        parts = {
+            "CORPO-SINT": [{"uid": "costa", "peca": "COSTA-12", "qtd": 1, "ef": 12}],
+            "MOB-SINT": [],
+            "GAVETA-SINT": [],
+            "FRENTE-SINT": [],
+            "INTERIOR-SINT": [{"uid": "interior", "peca": "INTERIOR-12", "qtd": 1, "ef": 12}],
+        }
+        for reference, rows in parts.items():
+            key = reference.lower()
+            payload = {"ref": reference, "nome": reference, "codigos": rows}
+            assert gt.put(f"{api}/lacoste/docs/artigos/{key}", headers=headers, json=payload).status_code == 204
+            ids.append(internal_id("article", key))
+
+        article_id = ids[0]
+        path = f"{api}/articles/{article_id}"
+        initial = gt.get(path + "/revisions").json()
+        assert len(initial) == 1 and initial[0]["status"] == "draft"
+        assert initial[0]["created_by"] == str(technical.id)
+        assert len({gt.get(f"{api}/articles/{item}/revisions").json()[0]["id"] for item in ids}) == len(ids)
+        assert gt.get(f"{api}/articles/{ids[-1]}").json()["components"][0]["final_thickness"] == 12
+        assert read_only.get(path + "/revisions").status_code == 200
+        assert read_only.post(path + "/revisions", headers=_invitation_headers(read_only),
+                              json={"revision_code": "R1"}).status_code == 403
+        assert read_only.post(path + f"/revisions/{initial[0]['id']}/approve",
+                              headers=_invitation_headers(read_only)).status_code == 403
+
+        fields = {"reference": "CORPO-SINT", "name": "Variante", "category": "", "description": "", "dimensions": ""}
+        for project in projects:
+            response = gt.post(f"{api}/articles", headers=headers, json={**fields, "project_id": project})
+            assert response.status_code == 201
+            assert response.json()["project_id"] == project
+            ids.append(UUID(response.json()["id"]))
+        assert gt.post(f"{api}/articles", headers=headers,
+                       json={**fields, "project_id": projects[0]}).status_code == 409
+        assert gt.post(f"{api}/articles", headers=headers,
+                       json={**fields, "project_id": "projeto-inexistente"}).status_code == 422
+        assert gt.put(f"{api}/lacoste/docs/lojas/{projects[1]}", headers=headers, json={
+            "nome": projects[1], "itens": [{"uid": "item", "artigoId": str(ids[-2])}],
+        }).status_code == 422
+
+        pdf = b"%PDF-1.4\n% drawing synthetic\n%%EOF"
+        upload = gt.post(path + "/documents?kind=general", headers={**headers, "X-File-Name": "sintetico.pdf"},
+                         content=pdf)
+        assert upload.status_code == 201
+        document_id = upload.json()["documents"][0]["id"]
+        blob_ids.append(document_id)
+        legacy_pdf = b"%PDF-1.4\n% legacy only\n%%EOF"
+        legacy_upload = gt.post(path + "/documents?kind=general", headers={**headers, "X-File-Name": "legado.pdf"},
+                                content=legacy_pdf)
+        assert legacy_upload.status_code == 201
+        legacy_doc = next(row["id"] for row in legacy_upload.json()["documents"] if row["id"] != document_id)
+        blob_ids.append(legacy_doc)
+        assert gt.put(f"{api}/lacoste/docs/lojas/{projects[1]}", headers=headers, json={
+            "nome": projects[1], "itens": [{"uid": "linha-legada", "artigoId": "corpo-sint", "qtd": 3}],
+        }).status_code == 204
+        snapshot = root.get(f"{api}/lacoste/backup/snapshot").json()
+        legacy_project = next(row["data"] for row in snapshot["collections"]["lojas"] if row["id"] == projects[1])
+        legacy_line = legacy_project["itens"][0]
+        legacy_id = UUID(legacy_line["legacySnapshotId"])
+        assert "revisionId" not in legacy_line
+        assert gt.delete(path + f"/documents/{legacy_doc}", headers=headers).status_code == 200
+        assert read_only.get(f"{api}/lacoste/assets/{legacy_doc}").content == legacy_pdf
+        assert gt.put(f"{api}/lacoste/assets/{legacy_doc}",
+                      headers={**headers, "X-File-Name": "substituicao.pdf"}, content=pdf).status_code == 409
+        approval = gt.post(path + f"/revisions/{initial[0]['id']}/approve", headers=headers)
+        assert approval.status_code == 200
+        assert approval.json()["approved_by"] == str(technical.id)
+        assert approval.json()["snapshot"]["article"]["components"][0]["final_thickness"] == 12
+        assert gt.put(f"{api}/lacoste/docs/lojas/{projects[0]}", headers=headers, json={
+            "nome": projects[0], "itens": [
+                {"uid": "linha-a", "artigoId": "corpo-sint", "revisionId": initial[0]["id"], "qtd": 1},
+            ],
+        }).status_code == 204
+        assert gt.put(path, headers=headers, json=fields).status_code == 409
+        assert gt.delete(path + f"/documents/{document_id}", headers=headers).status_code == 409
+        assert gt.delete(path, headers=headers).status_code == 409
+        assert gt.put(f"{api}/lacoste/docs/artigos/corpo-sint", headers=headers,
+                      json={"ref": "CORPO-SINT", "nome": "Alterado"}).status_code == 409
+        assert root.post(f"{api}/lacoste/import/docs", headers=_invitation_headers(root), json={
+            "records": [{"collection": "artigos", "id": "corpo-sint", "data": {"ref": "CORPO-SINT"}}],
+            "replace": True,
+        }).status_code == 409
+        assert gt.put(f"{api}/lacoste/assets/{document_id}", headers={**headers, "X-File-Name": "novo.pdf"},
+                      content=b"%PDF-1.4\n% replacement\n%%EOF").status_code == 409
+
+        draft = gt.post(path + "/revisions", headers=headers, json={"revision_code": "R1"})
+        assert draft.status_code == 201
+        assert draft.json()["supersedes_id"] == initial[0]["id"]
+        assert gt.delete(path + f"/documents/{document_id}", headers=headers).status_code == 200
+        assert gt.put(f"{api}/lacoste/docs/artigos/corpo-sint", headers=headers, json={
+            "ref": "CORPO-SINT", "nome": "Alterado B", "revisao": "R1",
+            "codigos": [{"uid": "costa-b", "peca": "COSTA-B", "qtd": 1, "ef": 19}],
+        }).status_code == 204
+        pdf_b = b"%PDF-1.4\n% drawing synthetic B\n%%EOF"
+        upload_b = gt.post(path + "/documents?kind=general", headers={**headers, "X-File-Name": "sintetico-b.pdf"},
+                           content=pdf_b)
+        assert upload_b.status_code == 201
+        document_b_id = upload_b.json()["documents"][0]["id"]
+        blob_ids.append(document_b_id)
+        historical = path + f"/revisions/{initial[0]['id']}/documents/{document_id}"
+        assert read_only.get(historical).content == pdf
+        assert gt.post(path + f"/revisions/{draft.json()['id']}/approve", headers=headers).status_code == 200
+        assert gt.put(f"{api}/lacoste/docs/lojas/{projects[0]}", headers=headers, json={
+            "nome": projects[0], "itens": [
+                {"uid": "linha-a", "artigoId": "corpo-sint", "revisionId": initial[0]["id"], "qtd": 1},
+                {"uid": "linha-b", "artigoId": "corpo-sint", "qtd": 1},
+            ],
+        }).status_code == 204
+        history = gt.get(path + "/revisions").json()
+        assert {row["status"] for row in history} == {"approved", "obsolete"}
+        assert read_only.get(historical).content == pdf
+        work = read_only.get(f"{api}/pilot/work")
+        assert work.status_code == 200
+        project = next(project for project in work.json()["projects"] if project["id"] == projects[0])
+        assert project["items"][0]["name"] == "CORPO-SINT"
+        assert project["items"][0]["revision_id"] == initial[0]["id"]
+        assert project["items"][0]["drawings"][0]["id"] == document_id
+        assert project["items"][1]["name"] == "Alterado B"
+        assert project["items"][1]["revision_id"] == draft.json()["id"]
+        assert project["items"][1]["drawings"][0]["id"] == document_b_id
+
+        legacy_work = next(row for row in work.json()["projects"] if row["id"] == projects[1])
+        assert legacy_work["items"][0]["name"] == "CORPO-SINT"
+        assert legacy_work["items"][0]["revision_id"] is None
+        assert {doc["id"] for doc in legacy_work["items"][0]["drawings"]} == {document_id, legacy_doc}
+        assert gt.put(f"{api}/lacoste/docs/lojas/{projects[1]}", headers=headers, json={
+            **legacy_project, "itens": [{**legacy_line, "legacySnapshotId": str(uuid4())}],
+        }).status_code == 409
+        backup = root.get(f"{api}/lacoste/backup/snapshot").json()
+        archived = [row for row in backup["revisions"] if UUID(row["article_id"]) in ids]
+        assert any(row["id"] == initial[0]["id"] for row in archived)
+        records = [
+            {"collection": "artigos", **row} for row in backup["collections"]["artigos"]
+            if internal_id("article", row["id"]) in ids
+        ]
+        records.extend({"collection": "lojas", **row} for row in backup["collections"]["lojas"]
+                       if row["id"] in projects)
+        legacy = [row for row in backup["legacy_snapshots"] if row["id"] == str(legacy_id)]
+        assert len(legacy) == 1
+        attachments = {}
+        for key in blob_ids:
+            download = root.get(f"{api}/lacoste/backup/assets/{key}")
+            assert download.status_code == 200
+            attachments[key] = download.content
+        assert attachments == {document_id: pdf, document_b_id: pdf_b, legacy_doc: legacy_pdf}
+        with transactional_session(create_session_factory(auth_engine)) as db:
+            db.execute(delete(Article).where(Article.id.in_(ids)))
+            db.execute(delete(LegacyArticleSnapshot).where(LegacyArticleSnapshot.id == legacy_id))
+            db.execute(delete(Blob).where(Blob.id.in_(map(UUID, blob_ids))))
+            db.execute(delete(OperationalRecord).where(
+                OperationalRecord.collection == "lojas", OperationalRecord.id.in_(projects),
+            ))
+        target = tmp_path / "restored"
+        target.mkdir()
+        target_settings = settings.model_copy(update={"document_storage_path": str(target)})
+        with TestClient(create_app(target_settings)) as restore:
+            assert _invitation_login(restore, "admin.revisoes", password).status_code == 200
+            restore_headers = _invitation_headers(restore)
+            assert not list(target.iterdir())
+            for key, contents in attachments.items():
+                upload = restore.put(f"{api}/lacoste/backup/assets/{key}", content=contents,
+                                     headers={**restore_headers, "X-File-Name": "sintetico.pdf"})
+                assert upload.status_code == 200, upload.text
+            restored = restore.post(f"{api}/lacoste/import/docs", headers=restore_headers, json={
+                "records": records, "revisions": archived, "legacy_snapshots": legacy, "replace": False,
+            })
+            assert restored.status_code == 200, restored.text
+            assert restored.json()["written"] == len(records)
+            assert restore.get(path + "/revisions").json() == history
+            assert restore.get(historical).content == pdf
+            historical_b = path + f"/revisions/{draft.json()['id']}/documents/{document_b_id}"
+            assert restore.get(historical_b).content == pdf_b
+            legacy_response = restore.get(f"{api}/lacoste/assets/{legacy_doc}")
+            assert legacy_response.content == legacy_pdf
+            assert all((target / key).read_bytes() == contents for key, contents in attachments.items())
+            restored_work = restore.get(f"{api}/pilot/work").json()["projects"]
+            project = next(project for project in restored_work if project["id"] == projects[0])
+            assert [(item["revision_id"], item["drawings"][0]["id"]) for item in project["items"]] == [
+                (initial[0]["id"], document_id), (draft.json()["id"], document_b_id),
+            ]
+            project = next(project for project in restored_work if project["id"] == projects[1])
+            assert project["items"][0]["id"] == "linha-legada"
+            assert project["items"][0]["revision_id"] is None
+            assert {doc["id"] for doc in project["items"][0]["drawings"]} == {document_id, legacy_doc}
+    finally:
+        with transactional_session(create_session_factory(auth_engine)) as db:
+            db.execute(delete(Article).where(Article.id.in_(ids)))
+            if legacy_id is not None:
+                db.execute(delete(LegacyArticleSnapshot).where(LegacyArticleSnapshot.id == legacy_id))
+            db.execute(delete(OperationalRecord).where(
+                OperationalRecord.collection == "lojas", OperationalRecord.id.in_(projects),
+            ))
+        for client in (gt, read_only, root):
+            client.close()

@@ -17,8 +17,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from app.core.errors import AppError
 from app.db.base import Base
 from app.db.session import get_db_session
-from app.modules.catalog.models import Article
-from app.modules.catalog.service import article_query
+from app.modules.catalog.revisions import historical_article
+from app.modules.catalog.schemas import ArticleRead
 from app.modules.identity.dependencies import get_access, require_csrf
 from app.modules.identity.permissions import ASSIGN_OPERATION_POLE, RECORD_ALL_MARKS, Access, forbidden, shop_items
 from app.modules.lacoste.contract import check_id, internal_id
@@ -59,8 +59,13 @@ class MarkCommand(BaseModel):
     version: str = Field(default="", max_length=80)
 
 
-def components(article: Article) -> list[dict]:
-    legacy_rows = (article.lacoste_data or {}).get("codigos", [])
+class HistoricalArticle(ArticleRead):
+    workspace: dict
+    revision_id: UUID | None
+
+
+def components(article: HistoricalArticle) -> list[dict]:
+    legacy_rows = article.workspace.get("codigos", [])
     values = [
         {"id": (legacy_rows[index].get("uid") or f"r{index}") if index < len(legacy_rows) else str(row.id),
          "name": row.code or f"Linha {index + 1}", "sectors": row.steps, "row": row}
@@ -120,8 +125,13 @@ def may_view_operation(access: Access, shop: OperationalRecord, item: str, secto
     return any(access.scoped("work.read", shop.id, sector, pole=pole) for pole in poles)
 
 
-def article_for(db: Session, item: dict) -> Article | None:
-    return db.scalar(article_query().where(Article.id == internal_id("article", item["artigoId"])))
+def article_for(db: Session, item: dict) -> HistoricalArticle | None:
+    saved = historical_article(db, item)
+    if saved is None:
+        return None
+    return HistoricalArticle.model_validate({
+        **saved["article"], "workspace": saved["workspace"], "revision_id": item.get("revisionId"),
+    })
 
 
 def owns_mark(access: Access, saved: dict) -> bool:
@@ -129,7 +139,7 @@ def owns_mark(access: Access, saved: dict) -> bool:
 
 
 def describe_operations(db: Session, access: Access, shop: OperationalRecord, item: dict,
-                        article: Article) -> list[dict]:
+                        article: HistoricalArticle) -> list[dict]:
     rows = components(article)
     operations = []
     for sector, definition in access.routing.operations.items():
@@ -187,7 +197,7 @@ def read_marks(project: str, item_id: str, response: Response, db: Session = Dep
 def work(response: Response, db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> dict:
     response.headers.update(PRIVATE)
     projects = []
-    articles: dict[UUID, Article | None] = {}
+    articles: dict[tuple[UUID, str | None], HistoricalArticle | None] = {}
     if access.awaiting_scope():
         return {"projects": [], "awaiting_scope": True}
     project_types = {row["id"]: row for row in type_snapshot(db)["types"]}
@@ -197,26 +207,23 @@ def work(response: Response, db: Session = Depends(get_db_session), access: Acce
         project_items = []
         for item in shop_items(shop):
             article_id = internal_id("article", item["artigoId"])
-            if article_id not in articles:
-                articles[article_id] = article_for(db, item)
-            article = articles[article_id]
+            key = (article_id, item.get("revisionId") or item.get("legacySnapshotId"))
+            if key not in articles:
+                articles[key] = article_for(db, item)
+            article = articles[key]
             if article is None:
                 continue
             operations = describe_operations(db, access, shop, item, article)
             if not (technical or operations):
                 continue
 
-            try:
-                access.require_article_edit(article.id)
-                editable = technical
-            except AppError:
-                editable = False
             project_items.append({
                 "id": item["uid"], "article_id": str(article.id), "reference": article.reference, "name": article.name,
                 "description": article.description if technical else "", "category": article.category if technical else "",
-                "dimensions": article.dimensions if technical else "", "editable": editable, "operations": operations,
+                "dimensions": article.dimensions if technical else "", "editable": False, "operations": operations,
+                "revision_id": str(article.revision_id) if article.revision_id else None,
                 "drawings": [{"id": str(doc.id), "name": doc.name} for doc in article.documents
-                             if access.drawing_allowed(doc)],
+                             if access.global_action("drawings.read")],
             })
         if project_items or technical:
             projects.append({

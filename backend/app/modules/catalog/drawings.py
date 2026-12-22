@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.modules.catalog.models import Article, Blob, Document
+from app.modules.catalog.revisions import ensure_editable
 from app.modules.catalog.schemas import ArticleRead
 from app.modules.catalog.service import find_article
 from app.modules.catalog.storage import collect_unused_files, drawing_media_type, write_asset
@@ -56,6 +57,7 @@ def add_drawing(
     filename = "".join(char for char in filename if char.isprintable())[:255] or "Desenho"
     name = re.sub(r"\.[^.]+$", "", filename)[:180]
     article = find_article(db, article_id, lock=True)
+    ensure_editable(db, article.id)
     asset_id = uuid4()
 
     # Flush database constraints before touching the volume. Commit only after the file exists.
@@ -79,6 +81,7 @@ def add_drawing(
 
 def rename_drawing(db: Session, article_id: UUID, document_id: UUID, name: str) -> ArticleRead:
     article = find_article(db, article_id, lock=True)
+    ensure_editable(db, article.id)
     document = _find_link(article, document_id)
     document.name = name.strip()
     _link_by_name(article, document)
@@ -87,6 +90,7 @@ def rename_drawing(db: Session, article_id: UUID, document_id: UUID, name: str) 
 
 def move_drawing_forward(db: Session, article_id: UUID, document_id: UUID) -> ArticleRead:
     article = find_article(db, article_id, lock=True)
+    ensure_editable(db, article.id)
     document = _find_link(article, document_id)
     is_component = document.kind == "component"
     previous = next(
@@ -108,6 +112,7 @@ def move_drawing_forward(db: Session, article_id: UUID, document_id: UUID) -> Ar
 
 def remove_drawing(db: Session, article_id: UUID, document_id: UUID, root: Path) -> ArticleRead:
     article = find_article(db, article_id, lock=True)
+    ensure_editable(db, article.id)
     article.documents.remove(_find_link(article, document_id))
     payload = _save(db, article)
     collect_unused_files(db, root)

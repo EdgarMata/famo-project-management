@@ -75,6 +75,8 @@ export interface Drawing {
 
 export interface ArticleCard {
   id: string;
+  workspace_id?: string;
+  project_id?: string | null;
   reference: string;
   name: string;
   category: string;
@@ -109,6 +111,7 @@ export interface Component {
 
 export interface ArticleFields {
   reference: string;
+  project_id?: string | null;
   name: string;
   category: string;
   description: string;
@@ -124,6 +127,19 @@ export interface Article extends ArticleFields {
   assembly_steps: string[];
   components: Component[];
   documents: Drawing[];
+}
+
+export interface ArticleRevision {
+  id: string;
+  article_id: string;
+  revision_code: string;
+  status: 'draft' | 'approved' | 'obsolete';
+  supersedes_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  snapshot: { article: Article; workspace: Record<string, unknown> } | null;
 }
 
 export class ApiError extends Error {
@@ -212,6 +228,17 @@ export async function acceptInvitation(payload: {
   return (await mutate('/auth/invitations/accept', 'POST', payload)).json();
 }
 export const listArticles = (signal: AbortSignal) => readJson<ArticleCard[]>('/articles', signal);
+export const listArticleRevisions = (id: string, signal: AbortSignal) =>
+  readJson<ArticleRevision[]>('/articles/' + encodeURIComponent(id) + '/revisions', signal);
+export async function createArticleRevision(id: string, revisionCode: string): Promise<ArticleRevision> {
+  return (await mutate('/articles/' + encodeURIComponent(id) + '/revisions', 'POST', { revision_code: revisionCode })).json();
+}
+export async function approveArticleRevision(id: string, revisionId: string): Promise<ArticleRevision> {
+  return (await mutate('/articles/' + encodeURIComponent(id) + '/revisions/' + encodeURIComponent(revisionId) + '/approve', 'POST')).json();
+}
+export const revisionDocumentUrl = (articleId: string, revisionId: string, documentId: string) =>
+  api + '/articles/' + encodeURIComponent(articleId) + '/revisions/' + encodeURIComponent(revisionId)
+    + '/documents/' + encodeURIComponent(documentId);
 export const readArticle = (id: string, signal: AbortSignal) =>
   readJson<Article>('/articles/' + encodeURIComponent(id), signal);
 
@@ -286,6 +313,7 @@ export interface PilotOperation {
 export interface PilotItem {
   id: string;
   article_id: string;
+  revision_id: string | null;
   reference: string;
   name: string;
   description: string;

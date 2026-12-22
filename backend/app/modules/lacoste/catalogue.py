@@ -9,9 +9,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.modules.catalog.models import Article, Blob, Component, Document, Material
+from app.modules.catalog.models import Article, ArticleRevision, Blob, Component, Document, Material
+from app.modules.catalog.revisions import ensure_editable, initial_draft, validate_project
 from app.modules.lacoste.contract import check_id, internal_id
 from app.modules.lacoste.customers import validate_customer
+from app.modules.lacoste.models import OperationalRecord
 from app.modules.lacoste.routing_config import validate_templates
 
 DIMENSIONS = {
@@ -157,10 +159,25 @@ def _replace_links(db: Session, article: Article, data: dict, codes: dict[str, l
             ))
 
 
-def write_article(db: Session, key: str, data: dict, *, replace: bool, restoring: bool = False) -> bool:
+def write_article(db: Session, key: str, data: dict, *, replace: bool, restoring: bool = False,
+                  actor_id: UUID | None = None) -> bool:
     article = find_article(db, key, lock=True)
     if article is not None and not replace:
         return False
+    if article is not None:
+        ensure_editable(db, article.id)
+    project_id = data.get("projectId", article.project_id if article else None) or None
+    if project_id is not None:
+        project_id = check_id(project_id)
+    if article is not None and article.project_id != project_id:
+        raise AppError(status_code=409, code="article_scope_immutable", message="O âmbito do artigo não pode ser alterado.")
+    validate_project(db, project_id)
+    if project_id is not None and db.scalar(select(OperationalRecord.id).where(
+        OperationalRecord.collection == "lojas", OperationalRecord.id != project_id,
+        OperationalRecord.data.contains({"itens": [{"artigoId": key}]}),
+    ).limit(1)) is not None:
+        raise AppError(status_code=409, code="article_scope_conflict",
+                       message="O artigo já está associado a outro projeto.")
     previous = (article.lacoste_data or {}) if article is not None else {}
     validate_templates(db, data, previous)
     validate_customer(db, data, previous.get("customerId"), restoring=restoring)
@@ -173,19 +190,23 @@ def write_article(db: Session, key: str, data: dict, *, replace: bool, restoring
 
     supplied_reference = str(data.get("ref") or "").strip()
     reference = supplied_reference or f"SEM-REF-{internal_id('article', key)}"
-    reused = db.scalar(select(Article.id).where(Article.reference == reference[:64]))
+    reused = db.scalar(select(Article.id).where(
+        Article.reference == reference[:64], Article.project_id == project_id,
+    ))
     if reused is not None and (article is None or reused != article.id):
         raise AppError(status_code=409, code="article_reference_exists", message="Já existe um artigo com esta referência.")
 
-    if article is None:
-        article = Article(id=internal_id("article", key))
+    is_new = article is None
+    if is_new:
+        article = Article(id=internal_id("article", key), project_id=project_id)
         db.add(article)
         created = _timestamp(data.get("criadoEm"))
         if created:
             article.created_at = created
     article.lacoste_id = key
     article.lacoste_data = {
-        field: value for field, value in data.items() if field not in {*ATTACHMENT_FIELDS, "id"}
+        field: value for field, value in data.items()
+        if field not in {*ATTACHMENT_FIELDS, "id", "revisionStatus", "revisionCode", "approvedRevisionId"}
     }
     article.reference = reference[:64]
     article.name = str(data.get("nome") or "")[:180]
@@ -198,6 +219,19 @@ def write_article(db: Session, key: str, data: dict, *, replace: bool, restoring
     article.updated_on = _date(data.get("atualizadoEm")) or datetime.now(UTC).date()
     article.assembly_steps = _step_list(data.get("processoArtigo"))
 
+    if is_new:
+        initial_draft(db, article, actor_id)
+    elif article.revision.strip():
+        draft = db.scalar(select(ArticleRevision).where(
+            ArticleRevision.article_id == article.id, ArticleRevision.status == "draft"
+        ))
+        if draft and draft.revision_code != article.revision.strip():
+            duplicate = db.scalar(select(ArticleRevision.id).where(
+                ArticleRevision.article_id == article.id, ArticleRevision.revision_code == article.revision.strip()
+            ))
+            if duplicate is not None:
+                raise AppError(status_code=409, code="revision_code_exists", message="O código da revisão já existe.")
+            draft.revision_code = article.revision.strip()
     db.flush()
     db.execute(delete(Document).where(Document.article_id == article.id))
     db.execute(delete(Component).where(Component.article_id == article.id))
@@ -233,6 +267,11 @@ def exchange_article(article: Article, blobs: dict[UUID, Blob]) -> dict:
         ref=data.get("ref", article.reference) if article.reference.startswith("SEM-REF-") else article.reference,
         nome=article.name, categoria=article.category, descricao=article.description, dimensoes=article.dimensions,
     )
+    if article.project_id is not None:
+        data["projectId"] = article.project_id
+    else:
+        data.pop("projectId", None)
+    data["revisao"] = article.revision
     if "codigos" not in data:
         data["codigos"] = _native_cut_list(article)
     components = {component.id: component.code for component in article.components}

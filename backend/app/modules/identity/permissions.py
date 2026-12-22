@@ -67,7 +67,7 @@ ACTIONS = (
     ("library.bom", "Biblioteca de artigos e Engenharia", "Editar lista de corte (BOM) e gama operatória do artigo", ("superadmin", "admin", "technical"), "available"),
     ("drawings.manage", "Biblioteca de artigos e Engenharia", "Carregar / apagar desenhos técnicos e PDFs", ("superadmin", "admin", "technical"), "available"),
     ("drawings.read", "Biblioteca de artigos e Engenharia", "Consultar / imprimir desenhos autorizados", tuple(ROLES), "available"),
-    ("revision.validate", "Biblioteca de artigos e Engenharia", "Validar / aprovar revisão técnica", ("superadmin", "admin", "technical"), "pending"),
+    ("revision.validate", "Biblioteca de artigos e Engenharia", "Validar / aprovar revisão técnica", ("superadmin", "admin", "technical"), "available"),
     ("work.release", "Biblioteca de artigos e Engenharia", "Libertar revisão / projeto para fabrico", ("superadmin", "admin", "technical"), "pending"),
     # C. Produção e Corte
     ("production.read", "Produção e Corte", "Ver Lista de Produção e operações por polo", ("superadmin", "admin", "manager", "technical", "production", "logistics", "viewer"), "available"),

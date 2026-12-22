@@ -112,8 +112,24 @@ function compsOf(a){
   return out;
 }
 function rotaOf(a){ const u = new Set(); compsOf(a).forEach(c => c.processo.forEach(k => u.add(k))); return sortSet([...u]); }
+function articleForItem(item){
+  if (!item) return null;
+  const historyId = item.revisionId || item.legacySnapshotId;
+  if (!historyId) return platform.hasRevisionHistory() ? null : S.artigos[item.artigoId];
+  const revision = platform.revisionArticle(historyId);
+  return revision ? { ...revision, id: item.artigoId, revisionId: historyId } : null;
+}
+function revisionLabel(item, article){
+  if (!item.revisionId) return '<span class="muted">Revisão não comprovada</span>';
+  const current = S.artigos[item.artigoId]?.approvedRevisionId;
+  return `<span class="muted">Rev. ${esc(article?.revisao || "—")}${current && current !== item.revisionId ? " · existe revisão mais recente" : ""}</span>`;
+}
+function projectArticleNotice(item, article){
+  if (!S.artigos[item.artigoId]) return '<span class="muted" style="color:var(--bad)">Artigo removido da biblioteca</span>';
+  return article ? "" : '<span class="muted">Dados técnicos históricos indisponíveis</span>';
+}
 function itemStatus(lojaId, it){
-  const a = S.artigos[it.artigoId]; if (!a) return null;
+  const a = articleForItem(it); if (!a) return null;
   const comps = compsOf(a); const per = {}; let tot = 0, done = 0, fase = null;
   for (const st of SETORES){
     const need = comps.filter(c => c.processo.includes(st.k));
@@ -224,7 +240,7 @@ const S = {
   received: {a:false, l:false, p:false, e:false}, loadError: false,
   fabMode: "loja", fabLoja: null, fabSetor: "corte", fabPole: "", fabDone: false,
   view: "lojas", id: null, artTab: "geral", artView: "grid", artSel: new Set(), ro: !canWrite,
-  q: "", qLoja: "", fEstado: "", fProjectType: "", fCustomer: "", fCat: "", fArtCustomer: "", fArtZone: "", fLojaZona: "",
+  q: "", qLoja: "", fEstado: "", fProjectType: "", fCustomer: "", fCat: "", fArtCustomer: "", fArtZone: "", fArtScope: "", fLojaZona: "",
   prodSel: new Set(), prodExcl: new Set(), prodMode: "consolidado", prodPole: "", prodSector: "",
 };
 const dirty = new Set();          // paths being edited locally
@@ -287,7 +303,7 @@ function toast(msg){
   t.textContent = msg; clearTimeout(toastT); toastT = later(()=>t.remove(), 3500);
 }
 const MOBILE = () => window.matchMedia("(max-width:720px)").matches;
-const RO_OK = new Set(["arttab","art-view","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","f-art-customer","f-art-zone","f-customer","f-loja-zona","f-project-type","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
+const RO_OK = new Set(["arttab","art-view","copiar-cad","copiar-prod","criar-lista","desenho-pdf","envios","export-codigos","export-prod","fab-loja","fabtab","fhist","falta-copy","fcat","f-art-customer","f-art-zone","f-art-scope","f-customer","f-loja-zona","f-project-type","fdone","festado","floja","fmode","fsetor","fab-pole","prod-pole","prod-sector","item-fab","lojastab","lojatab","pdf-codigos","pick","pick-all","pinc","pinc-all","pinc-none","pmode","prod-loja","psel","psel-all","psel-none","qart","qloja","ver","ver-geral"]);
 async function authorizeCutExport() {
   try { await platform.api("/cut-export"); return true; }
   catch { toast("Sem permissão para exportar a lista de corte."); return false; }
@@ -337,13 +353,15 @@ const ACTION_REQUIRES = {
 const hasAnyAction = required => !actions || required.some(key => actions.includes(key));
 const roBloq = act => {
   if (!act) return false;
+  if (S.view === "artigo" && S.artigos[S.id]?.revisionStatus === "approved"
+      && !RO_OK.has(act) && act !== "duplicar-artigo") return true;
   if (actions && ACTION_REQUIRES[act]) return !hasAnyAction(ACTION_REQUIRES[act]);
   return Boolean(S.ro && !RO_OK.has(act));
 };
 const roAviso = () => toast("Só consulta: esta conta não pode gravar alterações.");
 // esconde os botões de edição e bloqueia os campos fora do Fabrico
 function aplicarRO(){
-  if (!S.ro && !actions) return;
+  if (!S.ro && !actions && !(S.view === "artigo" && S.artigos[S.id]?.revisionStatus === "approved")) return;
   document.querySelectorAll("[data-act]").forEach(el => { if (!roBloq(el.dataset.act) || el.dataset.roDone) return; el.dataset.roDone = "1";
     if (el.matches("input,select,textarea")) el.disabled = true; else el.style.display = "none"; });
   if (S.ro) document.querySelectorAll(".lojadrop-hint, [data-lojadrop] > .bar .muted").forEach(el => el.style.display = "none");
@@ -523,7 +541,7 @@ listen(document, "focusout", () => later(() => { if (!editingNow()) dirty.clear(
 
 /* ---------- view: Projetos ---------- */
 function lojaEnviada(l){
-  const its = (l.itens||[]).filter(it => S.artigos[it.artigoId]);
+  const its = (l.itens||[]).filter(it => articleForItem(it));
   if (!its.length) return false;
   return its.every(it => { const st = itemStatus(l.id, it); return (st && st.fase === "concluido") || (num(it.qtd) > 0 && enviado(l.id, it.uid) >= num(it.qtd)); });
 }
@@ -680,7 +698,7 @@ function vLoja(){
   const validZoneIds = new Set(zonas.map(z => z.id));
   if (S.fLojaZona && S.fLojaZona !== "!sem-zona" && !validZoneIds.has(S.fLojaZona)) S.fLojaZona = "";
   // separadores: em curso / concluídos (fase "concluido"); mantém o índice original de cada item
-  const todos = itens.map((it, i) => ({it, i, done: !!S.artigos[it.artigoId] && (itemStatus(l.id, it)||{}).fase === "concluido"}));
+  const todos = itens.map((it, i) => ({it, i, done: !!articleForItem(it) && (itemStatus(l.id, it)||{}).fase === "concluido"}));
   const byZone = todos.filter(({it}) => !S.fLojaZona || (S.fLojaZona === "!sem-zona" ? !it.zonaId : it.zonaId === S.fLojaZona));
   const nConc = byZone.filter(x => x.done).length, nCurso = byZone.length - nConc;
   const tab = S.lojaTab === "concluido" ? "concluido" : "curso";
@@ -726,11 +744,11 @@ function vLoja(){
   ${itens.length && !vis.length ? `<div class="card empty"><h3>${S.fLojaZona ? "Sem artigos nesta zona" : tab==="concluido" ? "Ainda não há artigos concluídos" : "Todos os artigos deste projeto estão concluídos"}</h3><p>${S.fLojaZona ? "Escolha outra zona ou atribua artigos a esta zona na tabela." : tab==="concluido" ? "Os artigos passam para aqui quando ficam concluídos em todos os setores." : "Veja-os no separador Concluído."}</p></div>` : ""}
   ${vis.length ? `<div class="card tw"><table class="rt">
     <thead><tr><th style="width:64px"></th><th>Referência</th><th>Artigo</th>${zonas.length ? "<th>Zona</th>" : ""}<th style="width:90px" class="num">Qtd</th><th style="width:130px">Concluído em</th><th>Observações</th><th>Fase</th><th></th></tr></thead>
-    <tbody>${vis.map(({it, i}) => { const a = S.artigos[it.artigoId]; return `
+    <tbody>${vis.map(({it, i}) => { const a = articleForItem(it); return `
       <tr>
         <td>${miniThumb(a)}</td>
-        <td class="mono">${a ? `<a href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a>` : "—"}</td>
-        <td>${a ? esc(a.nome) : `<span style="color:var(--bad)">Artigo removido da biblioteca</span>`}</td>
+        <td class="mono">${a ? `${a.revisionId ? artLink(a.id, a.ref||"—", a.revisionId) : `<a href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a>`}<br>${revisionLabel(it, a)}` : "—"}</td>
+        <td>${a ? esc(a.nome) : ""}${a && !S.artigos[it.artigoId] ? "<br>" : ""}${projectArticleNotice(it, a)}</td>
         ${zonas.length ? `<td class="cell"><select class="in" id="it-z-${i}" data-act="item" data-i="${i}" data-f="zonaId" aria-label="Zona"><option value="">Sem zona</option>${zonas.map(z => `<option value="${esc(z.id)}" ${it.zonaId===z.id?"selected":""}>${esc(z.pathLabel)}</option>`).join("")}</select></td>` : ""}
         <td class="cell"><input class="n" id="it-q-${i}" type="number" min="0" step="1" value="${esc(it.qtd)}" data-hold data-act="item" data-i="${i}" data-f="qtd" aria-label="Quantidade"></td>
         <td>${(() => { const d = a ? concluidoEm(l.id, it) : null; return d ? `<b style="color:var(--ok)">${d.toLocaleDateString("pt-PT")}</b>` : `<span class="muted">—</span>`; })()}</td>
@@ -766,9 +784,9 @@ function vLojaM(l, d, itens, vis, tab, nCurso, nConc, zonas = []){
   ${itens.length ? `<div class="subtabs" role="tablist"><button class="${tab==="curso"?"on":""}" data-act="lojatab" data-t="curso">Em curso<span class="cnt">${nCurso}</span></button><button class="${tab==="concluido"?"on":""}" data-act="lojatab" data-t="concluido">Concluído<span class="cnt">${nConc}</span></button></div>` : ""}
   ${!itens.length ? `<div class="mempty">Este projeto ainda não tem artigos.<br><br><button class="btn pri" data-act="add-artigos">+ Adicionar da biblioteca</button></div>`
     : !vis.length ? `<div class="mempty">${S.fLojaZona ? "Sem artigos nesta zona." : tab==="concluido" ? "Ainda não há artigos concluídos." : "Todos os artigos estão concluídos."}</div>`
-    : `<div class="mlist">${vis.map(({it, i}) => { const a = S.artigos[it.artigoId]; const cd = a ? concluidoEm(l.id, it) : null; return `
+    : `<div class="mlist">${vis.map(({it, i}) => { const a = articleForItem(it); const cd = a ? concluidoEm(l.id, it) : null; return `
       <div class="mcard">
-        <div class="mi-top">${miniThumb(a)}<div class="mi-txt">${a ? `<a class="ref" href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a><div class="mi-nome">${esc(a.nome)}</div>` : `<span style="color:var(--bad)">Artigo removido da biblioteca</span>`}</div>
+        <div class="mi-top">${miniThumb(a)}<div class="mi-txt">${a ? `${a.revisionId ? artLink(a.id, a.ref||"—", a.revisionId) : `<a class="ref" href="#artigo-${esc(a.id)}">${esc(a.ref||"—")}</a>`}<div>${revisionLabel(it, a)}</div><div class="mi-nome">${esc(a.nome)}</div>` : ""}${projectArticleNotice(it, a)}</div>
           <label class="mqty">Qtd<input id="it-q-${i}" type="number" inputmode="numeric" min="0" step="1" value="${esc(it.qtd)}" data-hold data-act="item" data-i="${i}" data-f="qtd"></label></div>
         <div class="mrow">${a ? faseHtml(itemStatus(l.id, it)) : ""}${cd ? `<span class="due far">em ${cd.toLocaleDateString("pt-PT")}</span>` : ""}<span style="flex:1"></span><button class="btn sm ghost danger" data-act="rm-item" data-i="${i}" title="Retirar do projeto">✕</button></div>
         ${zonas.length ? `<select class="in mfull" style="margin-top:6px" id="it-z-${i}" data-act="item" data-i="${i}" data-f="zonaId" aria-label="Zona"><option value="">Sem zona</option>${zonas.map(z => `<option value="${esc(z.id)}" ${it.zonaId===z.id?"selected":""}>${esc(z.pathLabel)}</option>`).join("")}</select>` : ""}
@@ -778,7 +796,7 @@ function vLojaM(l, d, itens, vis, tab, nCurso, nConc, zonas = []){
 }
 function emFaltaHtml(l){
   const fl = (l.emFalta || []); if (!fl.length) return "";
-  const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
+  const byRef = articlesByReference(l.id);
   const prontas = fl.filter(f => byRef[String(f.ref).toLowerCase()]).length;
   return `<div class="bar" style="margin-top:6px"><h2>Referências fora da biblioteca</h2><span class="pill p-atraso" style="background:var(--bad-soft,#fde8e8);color:var(--bad)">${fl.length}</span><span class="muted" style="font-size:12.5px">Importe a pasta destas referências na Biblioteca e depois adicione-as ao projeto.</span><span class="grow"></span>
     ${prontas ? `<button class="btn pri" data-act="falta-addall">Adicionar as ${prontas} que já estão na biblioteca</button>` : ""}<button class="btn" data-act="falta-copy">Copiar lista</button></div>
@@ -790,16 +808,24 @@ function emFaltaHtml(l){
 }
 function faltaParaLoja(l, idxs){
   const c = clean(l); c.id = l.id; c.itens = c.itens || []; c.emFalta = c.emFalta || [];
-  const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
+  const byRef = articlesByReference(l.id);
   let n = 0;
   c.emFalta = c.emFalta.filter((f, i) => { if (!idxs.includes(i)) return true; const a = byRef[String(f.ref).toLowerCase()]; if (!a) return true;
-    const ex = c.itens.find(it => it.artigoId === a.id && !it.dataEntrega);
+    const ex = c.itens.find(it => it.artigoId === a.id && (it.revisionId || null) === (a.approvedRevisionId || null) && !it.dataEntrega);
     if (ex) ex.qtd = num(ex.qtd) + num(f.qtd); else c.itens.push({uid: rid(), artigoId: a.id, qtd: num(f.qtd), dataEntrega: "", obs: ""});
     n++; return false; });
   saveLoja(c); render(true); toast(`${n} referência(s) adicionadas ao projeto.`);
 }
 
 /* ---------- view: Biblioteca ---------- */
+function articlesByReference(projectId = null) {
+  const result = {};
+  const rows = Object.values(S.artigos);
+  rows.filter(a => !a.projectId).forEach(a => result[String(a.ref || "").toLowerCase()] = a);
+  if (projectId) rows.filter(a => a.projectId === projectId).forEach(a => result[String(a.ref || "").toLowerCase()] = a);
+  return result;
+}
+const articleScope = a => a.projectId ? `Projeto ${S.lojas[a.projectId]?.nome || a.projectId}` : "Global";
 function libraryZoneOptions() {
   const options = [];
   for (const l of sortedLojas()) {
@@ -829,7 +855,9 @@ function vBiblioteca(){
   const zoneOptions = libraryZoneOptions();
   if (S.fArtZone && S.fArtZone !== "!sem-zona" && !zoneOptions.some(opt => opt.key === S.fArtZone)) S.fArtZone = "";
   const q = S.q.toLowerCase();
-  const list = arts.filter(a => (!S.fCat || a.categoria === S.fCat) && matchesCustomer(a, S.fArtCustomer) && matchesArtZone(a) && (!q || [a.ref,a.nome,a.categoria,a.descricao,customerName(a,"")].join(" ").toLowerCase().includes(q) || (a.codigos||[]).some(c => [c.peca,c.programa].join(" ").toLowerCase().includes(q))));
+  const list = arts.filter(a => (!S.fCat || a.categoria === S.fCat)
+    && (!S.fArtScope || (S.fArtScope === "!global" ? !a.projectId : a.projectId === S.fArtScope))
+    && matchesCustomer(a, S.fArtCustomer) && matchesArtZone(a) && (!q || [a.ref,a.nome,a.categoria,a.descricao,customerName(a,"")].join(" ").toLowerCase().includes(q) || (a.codigos||[]).some(c => [c.peca,c.programa].join(" ").toLowerCase().includes(q))));
   const used = {}; Object.values(S.lojas).forEach(l => (l.itens||[]).forEach(i => used[i.artigoId] = (used[i.artigoId]||0)+1));
   const artIds = new Set(arts.map(a => a.id));
   for (const id of [...S.artSel]) if (!artIds.has(id)) S.artSel.delete(id);
@@ -872,7 +900,7 @@ function vBiblioteca(){
           <tbody>${list.map(a => `<tr class="click" data-go="#artigo-${esc(a.id)}">
             ${canBulk ? `<td><input type="checkbox" data-act="art-sel" data-id="${esc(a.id)}" ${S.artSel.has(a.id) ? "checked" : ""} aria-label="Selecionar ${esc(a.ref || a.nome)}"></td>` : ""}
             <td>${miniThumb(a)}</td>
-            <td class="mono"><b>${esc(a.ref || "sem ref.")}</b></td>
+            <td class="mono"><b>${esc(a.ref || "sem ref.")}</b><br><span class="muted">${esc(articleScope(a))}</span></td>
             <td class="${a.nome ? "" : "muted"}">${esc(a.nome || "Designação por preencher")}</td>
             ${hasCustomers ? `<td><span class="tag">${esc(customerName(a, "Geral"))}</span></td>` : ""}
             <td class="muted">${esc(a.categoria || "—")}</td>
@@ -884,7 +912,7 @@ function vBiblioteca(){
         <div class="card art" data-go="#artigo-${esc(a.id)}" tabindex="0">
           <div class="thumb">${drawingThumb((a.desenhosGerais||[])[0])}</div>
           <div class="meta">
-            <span class="ref">${esc(a.ref||"sem ref.")}</span>
+            <span class="ref">${esc(a.ref||"sem ref.")}</span><span class="muted">${esc(articleScope(a))}</span>
             <span class="nm ${a.nome?"":"muted"}">${esc(a.nome||"Designação por preencher")}</span>
             <span class="ft">${hasCustomers ? `<span>${esc(customerName(a, "Geral"))}</span>` : ""}<span>${(a.codigos||[]).length} componentes</span><span>${used[a.id]||0} projetos</span>${a.categoria?`<span>${esc(a.categoria)}</span>`:""}</span>
           </div>
@@ -898,6 +926,10 @@ function vBiblioteca(){
   <div class="bar bib-filters">
     <input class="in search" id="q-art" placeholder="Procurar referência, nome ou peça…" value="${esc(S.q)}" data-act="qart">
     ${customerFilter("f-art-customer", S.fArtCustomer, "Geral (sem cliente)")}
+    <select class="in" data-act="f-art-scope" aria-label="Filtrar por âmbito">
+      <option value="">Todos os âmbitos</option><option value="!global" ${S.fArtScope === "!global" ? "selected" : ""}>Global</option>
+      ${sortedLojas().map(l => `<option value="${esc(l.id)}" ${S.fArtScope === l.id ? "selected" : ""}>${esc(l.nome)}</option>`).join("")}
+    </select>
     <select class="in" id="f-art-zone" data-act="f-art-zone" aria-label="Filtrar por zona">
       <option value="">Todas as zonas</option>
       <option value="!sem-zona" ${S.fArtZone === "!sem-zona" ? "selected" : ""}>Sem zona</option>
@@ -933,6 +965,8 @@ function vArtigo(){
       <span class="mono" style="color:var(--accent);font-weight:600">${esc(a.ref||"sem referência")}</span>
       <h1 class="${a.nome?"":"muted"}">${esc(a.nome||"Designação por preencher")}</h1>
       <div class="kv">
+        <span><b>Âmbito</b>${esc(articleScope(a))}</span>
+        <span><b>Revisão</b>${esc(a.revisionCode || a.revisao || "R0")} · ${a.revisionStatus === "approved" ? "Aprovada" : "Rascunho"}</span>
         <span><b>Cliente</b>${esc(customerName(a, "Geral"))}</span>
         ${a.categoria?`<span><b>Categoria</b>${esc(a.categoria)}</span>`:""}
         <span><b>Gama operatória</b>${rotaHtml(rotaOf(a))}</span>
@@ -942,7 +976,7 @@ function vArtigo(){
       ${a.descricao?`<p class="muted" style="margin:0;white-space:pre-wrap">${esc(a.descricao)}</p>`:""}
       ${a.pastaCAD?`<div class="bar" style="gap:6px"><b class="muted" style="font-size:13px;font-weight:500">Pasta CAD</b><span class="mono" style="word-break:break-all">${esc(a.pastaCAD)}</span><button class="btn sm" data-act="copiar-cad">Copiar caminho</button></div>`:""}
     </div>
-    <div class="bar">${(a.desenhosGerais||[]).length ? `<button class="btn pri" data-act="desenho-pdf" title="Descarregar o desenho geral em PDF para imprimir">🖨 Imprimir desenho (PDF)</button>` : ""}<button class="btn" data-act="editar-artigo">Editar</button><button class="btn" data-act="duplicar-artigo">Duplicar</button><button class="btn danger ghost" data-act="apagar-artigo">Apagar</button></div>
+    <div class="bar">${(a.desenhosGerais||[]).length ? `<button class="btn pri" data-act="desenho-pdf" title="Descarregar o desenho geral em PDF para imprimir">🖨 Imprimir desenho (PDF)</button>` : ""}<a class="btn" href="#biblioteca/bom-e-revisoes?artigo=${encodeURIComponent(a.id)}">Revisões</a><button class="btn" data-act="editar-artigo">Editar</button><button class="btn" data-act="duplicar-artigo">Duplicar</button><button class="btn danger ghost" data-act="apagar-artigo">Apagar</button></div>
   </div>
   <div class="subtabs" role="tablist">${tabs.map(([k,l,n])=>`<button role="tab" class="${t===k?"on":""}" data-act="arttab" data-t="${k}">${l}<span class="cnt">${n}</span></button>`).join("")}</div>
   ${body}`;
@@ -951,8 +985,8 @@ function drawingsPanel(a, field){
   const list = a[field] || [];
   const label = field === "desenhosGerais" ? "desenho geral" : "desenho de componente";
   return `
-  ${assets && !S.ro ? `<div class="drop" data-drop="${field}">Arraste para aqui imagens ou PDF do ${label}, ou <button class="btn sm" data-act="upload" data-f="${field}">escolher ficheiros</button><input type="file" id="file-${field}" accept="image/*,application/pdf" multiple hidden data-act="file" data-f="${field}"></div>`
-           : `<div class="notice">Só quem pode editar esta página consegue carregar desenhos.</div>`}
+  ${assets && !S.ro && a.revisionStatus !== "approved" ? `<div class="drop" data-drop="${field}">Arraste para aqui imagens ou PDF do ${label}, ou <button class="btn sm" data-act="upload" data-f="${field}">escolher ficheiros</button><input type="file" id="file-${field}" accept="image/*,application/pdf" multiple hidden data-act="file" data-f="${field}"></div>`
+           : `<div class="notice">${a.revisionStatus === "approved" ? "A revisão aprovada é imutável. Crie uma nova revisão para editar." : "Só quem pode editar esta página consegue carregar desenhos."}</div>`}
   ${list.length ? `<div class="dgrid">${list.map((d,i)=>`
     <div class="card dcard">
       <div class="thumb" data-act="ver" data-f="${field}" data-i="${i}" title="Abrir">${drawingThumb(d)}</div>
@@ -1074,7 +1108,7 @@ function sectorCell(l, it, st, k){
 }
 // Projeto 100% enviada para o Polo 1: todos os artigos com a quantidade toda enviada
 function lojaFab100(l){
-  const its = (l.itens||[]).filter(it => S.artigos[it.artigoId]);
+  const its = (l.itens||[]).filter(it => articleForItem(it));
   return its.length > 0 && its.every(it => num(it.qtd) > 0 && enviado(l.id, it.uid) >= num(it.qtd));
 }
 function lojaUltEnvio(l){
@@ -1101,7 +1135,7 @@ function vFabrico(){
       SETORES.forEach(x => { if (st.per[x.k].need && st.per[x.k].st !== "done") pend[x.k]++; });
       const c = st.per[S.fabSetor];
       if (c.need && poleMatches(S.fabPole, locate(l.id, it.uid, S.fabSetor)) && (S.fabDone || c.st !== "done"))
-        rows.push({l, it, a:S.artigos[it.artigoId], c, st});
+        rows.push({l, it, a:articleForItem(it), c, st});
     }
     if (MOBILE()) return titleBar + mTopTabs + `
     <div class="bar">${poleFilter("fab-pole", S.fabPole)}</div>
@@ -1132,7 +1166,7 @@ function vFabrico(){
   }
   if (!S.fabLoja || !S.lojas[S.fabLoja] || !all.includes(S.lojas[S.fabLoja])) S.fabLoja = (ativas[0] || all[0]).id;
   const l = S.lojas[S.fabLoja]; const pg = lojaProg(l); const d = dueInfo(l);
-  const itens = (l.itens||[]).map(it => ({it, a:S.artigos[it.artigoId], st:itemStatus(l.id, it)})).filter(x => x.a);
+  const itens = (l.itens||[]).map(it => ({it, a:articleForItem(it), st:itemStatus(l.id, it)})).filter(x => x.a);
   const concl = itens.filter(x => x.st.fase === "concluido").length;
   // separadores: em fabrico / enviados (quantidade do projeto toda enviada para o Polo 1)
   itens.forEach(x => x.env = num(x.it.qtd) > 0 && enviado(l.id, x.it.uid) >= num(x.it.qtd));
@@ -1188,7 +1222,7 @@ function vFabrico(){
 // Fabrico por loja: componentes do artigo + gama operatória de cada um, com marcação do que já foi executado
 function itemFabModal(lojaId, uid){
   const l = S.lojas[lojaId], it = findItem(lojaId, uid); if (!l || !it) return;
-  const a = S.artigos[it.artigoId]; if (!a) return;
+  const a = articleForItem(it); if (!a) return;
   const comps = compsOf(a);
   const rowsCorte = a.codigos || [];
   const qItem = num(it.qtd);
@@ -1345,7 +1379,7 @@ function itemFabModal(lojaId, uid){
       draw();
       return;
     }
-    const d = e.target.closest("[data-dw]"); if (d) viewDrawing("componentes", +d.dataset.dw, a.id);
+    const d = e.target.closest("[data-dw]"); if (d) viewDrawing("componentes", +d.dataset.dw, a.id, a);
   });
   $("#if-select-all", m).onclick = () => {
     if (busy) return;
@@ -1446,7 +1480,7 @@ function itemFabModal(lojaId, uid){
     }
   };
   if ($("#if-envio", m)) $("#if-envio", m).onclick = () => envioDialog(lojaId, uid);
-  if ($("#if-geral", m)) $("#if-geral", m).onclick = () => { const ds = a.desenhosGerais || []; const i = Math.max(0, ds.findIndex(d => d.tipo === "pdf" && /^10\./.test(d.nome || ""))); viewDrawing("desenhosGerais", i, a.id); };
+  if ($("#if-geral", m)) $("#if-geral", m).onclick = () => { const ds = a.desenhosGerais || []; const i = Math.max(0, ds.findIndex(d => d.tipo === "pdf" && /^10\./.test(d.nome || ""))); viewDrawing("desenhosGerais", i, a.id, a); };
   if ($("#if-etq", m)) $("#if-etq", m).onclick = () => envioDialog(lojaId, uid, true);
   if ($("#if-reg", m)) $("#if-reg", m).onclick = () => envioDialog(lojaId, uid, false, true);
   if ($("#if-hist", m)) $("#if-hist", m).onclick = () => enviosDialog(lojaId, uid);
@@ -1460,7 +1494,7 @@ const enviado = (lojaId, uid) => Object.values(S.envios).filter(e => e.lojaId ==
 const compEnviado = (lojaId, uid, cu) => Object.values(S.envios).filter(e => e.lojaId === lojaId && e.itemUid === uid && e.comps).reduce((s,e) => s + (e.comps.filter(x => x.uid === cu).reduce((t,x) => t + num(x.qtd), 0)) * (e.tipo === "anulacao" ? -1 : 1), 0);
 // Envio para Polo 1: artigo completo (unidades) ou componentes soltos; a etiqueta pode ser impressa sempre, com ou sem registo
 function envioDialog(lojaId, uid, etiqueta, soReg){
-  const l = S.lojas[lojaId], it = findItem(lojaId, uid), a = S.artigos[it.artigoId];
+  const l = S.lojas[lojaId], it = findItem(lojaId, uid), a = articleForItem(it);
   const tot = num(it.qtd), ja = enviado(lojaId, uid), falta = Math.max(0, tot - ja);
   const rowsCorte = a.codigos || [];
   const comps = compsOf(a).filter(c => !c.conjunto).map(c => { const r = rowsCorte.find(x => (x.uid || "") === c.uid) || {}; const pedido = c.qtd * tot, env = compEnviado(lojaId, uid, c.uid); return {...c, r, pedido, env, falta: Math.max(0, pedido - env)}; });
@@ -1553,7 +1587,7 @@ function envioDialog(lojaId, uid, etiqueta, soReg){
   $("#ev-reg", vr).onclick = () => registar(false);
 }
 function anularDialog(lojaId, uid){
-  const l = S.lojas[lojaId], it = findItem(lojaId, uid), a = S.artigos[it.artigoId];
+  const l = S.lojas[lojaId], it = findItem(lojaId, uid), a = articleForItem(it);
   const tot = num(it.qtd), ja = enviado(lojaId, uid);
   const hist = Object.values(S.envios).filter(e => e.lojaId === lojaId && e.itemUid === uid).sort((x,y) => String(x.em).localeCompare(String(y.em)));
   const fd = ts => { const d = new Date(ts); return isNaN(d) ? "" : d.toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
@@ -1675,7 +1709,7 @@ async function imprimirEtiqueta(doc, a, l, qtd){
 function enviosDialog(lojaId, uid, novoId){
   const vr = $("#viewer-root");
   const l = S.lojas[lojaId], it = findItem(lojaId, uid); if (!l || !it) return;
-  const a = S.artigos[it.artigoId] || {}; const tot = num(it.qtd); const list = envList(lojaId, uid);
+  const a = articleForItem(it) || {}; const tot = num(it.qtd); const list = envList(lojaId, uid);
   let acc = 0;
   const anulados = new Set(list.filter(e => e.anulaId).map(e => e.anulaId));
   const rows = list.map(e => { const q = num(e.qtd); acc += q; const anul = q < 0 || e.tipo === "anulacao";
@@ -1738,7 +1772,7 @@ function pickModal(lojaId, uid, setor, gesture = "open"){
   const shop = S.lojas[lojaId], item = findItem(lojaId, uid);
   if (!shop || !item) return;
   closeModal();
-  showMarks({ project: lojaId, item: uid, sector: setor, title: S.artigos[item.artigoId]?.ref || uid, shop: shop.nome }, gesture);
+  showMarks({ project: lojaId, item: uid, sector: setor, title: articleForItem(item)?.ref || uid, shop: shop.nome }, gesture);
 }
 function pickClicks(lojaId, uid, setor, event){
   pickGestures.click(JSON.stringify([lojaId, uid, setor]), event,
@@ -1749,7 +1783,7 @@ function pickClicks(lojaId, uid, setor, event){
 // artigos de uma loja que ficam fora do plano de corte (chave loja~item)
 const prodInc = (l, it) => !S.prodExcl.has(l.id + "~" + it.uid);
 function prodArtsHtml(lojas){
-  const its = lojas.flatMap(l => (l.itens||[]).map(it => ({l, it, a: S.artigos[it.artigoId]})).filter(x => x.a));
+  const its = lojas.flatMap(l => (l.itens||[]).map(it => ({l, it, a: articleForItem(it)})).filter(x => x.a));
   if (!its.length) return "";
   const n = its.filter(x => prodInc(x.l, x.it)).length, multi = lojas.length > 1;
   return `<div class="card pad" style="display:flex;flex-direction:column;gap:8px">
@@ -1768,22 +1802,26 @@ function prodData(){
   const artigosList = [];
   for (const l of lojas){
     for (const it of (l.itens||[])){
-      const a = S.artigos[it.artigoId]; if (!a || !prodInc(l, it)) continue;
+      const a = articleForItem(it); if (!a || !prodInc(l, it)) continue;
       const q = num(it.qtd);
       artigosList.push({loja:l.nome, ref:a.ref, nome:a.nome, qtd:q, entrega: it.dataEntrega || l.dataEntrega, obs: it.obs||""});
       for (const c of (a.codigos||[])){
         const pu = num(c.qtd) / (num(a.qtdMoveis) || 1);
-        linhas.push({loja:l.nome, ref:a.ref, artigo:a.nome, artId:a.id, artQtd:q, ...c, qUnit:pu, total:pu*q});
+        linhas.push({loja:l.nome, ref:a.ref, artigo:a.nome, artId:a.id, revisionId:a.revisionId, revisionCode:a.revisao, artQtd:q, ...c, qUnit:pu, total:pu*q});
       }
     }
   }
   const map = new Map();
   for (const r of linhas){
     const key = [r.peca||r.programa, r.placa, r.cc, r.lc, r.ec, r.cf, r.lf, r.ef].join("|").toLowerCase();
-    if (!map.has(key)) map.set(key, {...r, total:0, origens:{}, origIds:{}});
+    if (!map.has(key)) map.set(key, {...r, total:0, origens:new Map()});
     const m = map.get(key); m.total += r.total;
-    m.origens[r.ref||r.artigo] = (m.origens[r.ref||r.artigo]||0) + r.total;
-    m.origIds[r.ref||r.artigo] = r.artId;
+    const originKey = r.revisionId || r.artId;
+    if (!m.origens.has(originKey)) {
+      const label = (r.ref || r.artigo) + (r.revisionId ? ` · ${r.revisionCode}` : "");
+      m.origens.set(originKey, {label, articleId:r.artId, revisionId:r.revisionId, quantity:0});
+    }
+    m.origens.get(originKey).quantity += r.total;
   }
   const cmp = (x,y) => String(x||"").localeCompare(String(y||""),"pt",{numeric:true});
   const cons = [...map.values()].sort((a,b)=> cmp(grupoOf(a),grupoOf(b)) || cmp(a.peca,b.peca));
@@ -1907,8 +1945,8 @@ function centrosMaqInicio(){
 async function scanProgramas(files, somar){   // somar: só acrescenta máquinas (seleção parcial de ficheiros)
   if (!files.length) return;
   const progs = files.filter(f => EXT_MAQ[(f.name.split(".").pop() || "").toLowerCase()]);
-  const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
-  const refsN = Object.values(S.artigos).map(a => ({a, n: sepNorm(a.ref)})).filter(x => x.n).sort((x,y) => y.n.length - x.n.length);
+  const byRef = articlesByReference();
+  const refsN = Object.values(byRef).map(a => ({a, n: sepNorm(a.ref)})).filter(x => x.n).sort((x,y) => y.n.length - x.n.length);
   const baseOf = f => f.name.replace(/\.[^.]+$/, "").replace(/^0?3\.4\s*[-_.]?\s*/, "").trim();
   // a que artigo pertence o programa: pasta com o nome da referência ou, senão, o nome do ficheiro começa pela referência
   const artDe = f => {
@@ -1920,7 +1958,7 @@ async function scanProgramas(files, somar){   // somar: só acrescenta máquinas
   };
   // índice pela coluna "Programa CNC" da lista de corte (ex.: CLC001B3-01 ↔ CLC001B3_01.pgm), em todos os artigos
   const progIdx = new Map();
-  Object.values(S.artigos).forEach(a => (a.codigos||[]).forEach(r => { const k = sepNorm(r.programa); if (!k) return; if (!progIdx.has(k)) progIdx.set(k, new Set()); progIdx.get(k).add(String(a.ref).toLowerCase()); }));
+  Object.values(byRef).forEach(a => (a.codigos||[]).forEach(r => { const k = sepNorm(r.programa); if (!k) return; if (!progIdx.has(k)) progIdx.set(k, new Set()); progIdx.get(k).add(String(a.ref).toLowerCase()); }));
   const porRef = new Map(); let outros = 0;
   const junta = (k, f) => { if (!porRef.has(k)) porRef.set(k, []); porRef.get(k).push(f); };
   for (const f of progs){
@@ -2005,13 +2043,13 @@ function centrosMaqModal(){
         const maqs = maqsOf(r.modulo), cnc = /x/i.test(r.cnc||"");
         if (!maqs.length && !cnc) continue;
         const pu = num(r.qtd) / (num(a.qtdMoveis) || 1);
-        out.push({loja: l ? l.nome : "", lojaId: l ? l.id : "", artId: a.id, ref: a.ref, peca: r.peca, programa: r.programa, fich: Object.values(r.progFicheiros||{}).join(", "), obs: r.obs, placa: r.placa, maqs, artQtd: q, total: l ? pu * q : num(r.qtd), feito: !!pk[r.uid], dims: [r.cc, r.lc, r.ec].filter(Boolean).join("×")});
+        out.push({loja: l ? l.nome : "", lojaId: l ? l.id : "", artId: a.id, revisionId: a.revisionId, ref: a.ref, peca: r.peca, programa: r.programa, fich: Object.values(r.progFicheiros||{}).join(", "), obs: r.obs, placa: r.placa, maqs, artQtd: q, total: l ? pu * q : num(r.qtd), feito: !!pk[r.uid], dims: [r.cc, r.lc, r.ec].filter(Boolean).join("×")});
       } };
     const addArt = (l, it, a) => { if (!(a.progArtigo||[]).length) return; const q = it ? num(it.qtd) : 0;
-      out.push({loja: l ? l.nome : "", lojaId: l ? l.id : "", artId: a.id, ref: a.ref, peca: "Artigo completo", programa: "", fich: Object.values(a.progArtigoFicheiros||{}).join(", "), obs: a.nome || "", placa: "", maqs: a.progArtigo, artQtd: q, total: l ? q : 1, feito: false, dims: ""}); };
+      out.push({loja: l ? l.nome : "", lojaId: l ? l.id : "", artId: a.id, revisionId: a.revisionId, ref: a.ref, peca: "Artigo completo", programa: "", fich: Object.values(a.progArtigoFicheiros||{}).join(", "), obs: a.nome || "", placa: "", maqs: a.progArtigo, artQtd: q, total: l ? q : 1, feito: false, dims: ""}); };
     if (st.ambito === "bib") Object.values(S.artigos).forEach(a => { addArt(null, null, a); add(null, null, a); });
     else { const ls = st.ambito === "sel" ? sortedLojas().filter(l => S.prodSel.has(l.id)) : sortedLojas().filter(l => l.estado !== "Expedida");
-      ls.forEach(l => (l.itens||[]).forEach(it => { const a = S.artigos[it.artigoId]; if (a){ addArt(l, it, a); add(l, it, a); } })); }
+      ls.forEach(l => (l.itens||[]).forEach(it => { const a = articleForItem(it); if (a){ addArt(l, it, a); add(l, it, a); } })); }
     return out;
   };
   let filtrados = [];
@@ -2026,14 +2064,14 @@ function centrosMaqModal(){
     const bib = st.ambito === "bib";
     putMarkup($("#cm-res", m), filtrados.length ? `<div class="card tw" style="max-height:60vh;overflow:auto"><table class="rt cmtab">
       <thead><tr><th>Máquina</th>${bib ? "" : "<th>Projeto</th>"}<th>Referência</th><th>Peça</th><th>Programa CNC</th><th>Observações</th><th>Tipo de placa</th><th>Corte (mm)</th><th class="num">Qtd</th>${bib ? "" : "<th>Maquinação</th>"}</tr></thead>
-      <tbody>${filtrados.map(r => `<tr><td>${r.maqs.length ? r.maqs.map(x => `<span class="maq on" style="cursor:default">${x}</span>`).join(" ") : `<span style="color:var(--bad);font-size:12px;font-weight:600">sem máquina</span>`}</td>${bib ? "" : `<td>${esc(r.loja)}</td>`}<td class="mono">${artLink(r.artId, r.ref)}</td><td class="mono"><b>${esc(r.peca||"—")}</b></td><td class="mono">${esc(r.programa||"")}${r.fich ? `<div class="muted" style="font-size:11px">${esc(r.fich)}</div>` : ""}</td><td>${esc(r.obs||"")}</td><td class="muted">${esc(r.placa||"")}</td><td class="mono">${esc(r.dims)}</td><td class="num"><b>${fmt(r.total)}</b></td>${bib ? "" : `<td>${r.feito ? `<span class="pill p-pronta">✓ Feito</span>` : `<span class="muted">Por fazer</span>`}</td>`}</tr>`).join("")}</tbody></table></div>`
+      <tbody>${filtrados.map(r => `<tr><td>${r.maqs.length ? r.maqs.map(x => `<span class="maq on" style="cursor:default">${x}</span>`).join(" ") : `<span style="color:var(--bad);font-size:12px;font-weight:600">sem máquina</span>`}</td>${bib ? "" : `<td>${esc(r.loja)}</td>`}<td class="mono">${artLink(r.artId, r.ref, r.revisionId)}</td><td class="mono"><b>${esc(r.peca||"—")}</b></td><td class="mono">${esc(r.programa||"")}${r.fich ? `<div class="muted" style="font-size:11px">${esc(r.fich)}</div>` : ""}</td><td>${esc(r.obs||"")}</td><td class="muted">${esc(r.placa||"")}</td><td class="mono">${esc(r.dims)}</td><td class="num"><b>${fmt(r.total)}</b></td>${bib ? "" : `<td>${r.feito ? `<span class="pill p-pronta">✓ Feito</span>` : `<span class="muted">Por fazer</span>`}</td>`}</tr>`).join("")}</tbody></table></div>`
       : `<div class="card empty"><h3>Sem peças para esta pesquisa</h3><p>As máquinas definem-se na coluna Módulo da lista de corte de cada artigo.</p></div>`);
     $("#cm-tot", m).textContent = `${filtrados.length} linhas · ${fmt(filtrados.reduce((s,r) => s + r.total, 0))} peças`;
   };
   $("#cm-amb", m).onchange = e => { st.ambito = e.target.value; draw(); };
   $("#cm-q", m).oninput = e => { st.q = e.target.value; draw(); };
   $("#cm-maqs", m).onclick = e => { const b = e.target.closest("[data-cm]"); if (b){ st.maq = b.dataset.cm; draw(); } };
-  $("#cm-res", m).onclick = e => { const b = e.target.closest("[data-act=ver-geral]"); if (b){ e.stopPropagation(); verGeral(b.dataset.id); } };
+  $("#cm-res", m).onclick = e => { const b = e.target.closest("[data-act=ver-geral]"); if (b){ e.stopPropagation(); verGeral(b.dataset.id, b.dataset.revision); } };
   $("#cm-xls", m).onclick = () => {
     const bib = st.ambito === "bib";
     const aoa = [["Máquina", ...(bib ? [] : ["Projeto"]), "Referência", "Peça", "Programa CNC", "Ficheiro CNC", "Observações", "Tipo de placa", "Corte (mm)", "Qtd", ...(bib ? [] : ["Maquinação"])],
@@ -2043,23 +2081,24 @@ function centrosMaqModal(){
   draw();
 }
 // Na Produção, a referência do artigo abre o desenho geral (de preferência o PDF "10.")
-function artLink(id, label){
-  const a = S.artigos[id];
+function artLink(id, label, revisionId){
+  const a = revisionId ? platform.revisionArticle(revisionId) : S.artigos[id];
   if (!a) return esc(label);
   const n = (a.desenhosGerais||[]).length;
-  return `<button class="linkbtn mono" data-act="ver-geral" data-id="${esc(id)}" title="${n ? "Ver desenho geral de " + esc(a.ref||a.nome) : "Sem desenho geral na biblioteca"}">${esc(label)}</button>`;
+  return `<button class="linkbtn mono" data-act="ver-geral" data-id="${esc(id)}" data-revision="${esc(revisionId || "")}" title="${n ? "Ver desenho geral de " + esc(a.ref||a.nome) : "Sem desenho geral na biblioteca"}">${esc(label)}</button>`;
 }
-function verGeral(id){
-  const a = S.artigos[id]; const ds = (a && a.desenhosGerais) || [];
+function verGeral(id, revisionId){
+  const a = revisionId ? platform.revisionArticle(revisionId) : S.artigos[id]; const ds = (a && a.desenhosGerais) || [];
   if (!ds.length){ toast(`${a ? (a.ref||a.nome) : "Artigo"} não tem desenho geral na biblioteca.`); return; }
   let i = ds.findIndex(d => d.tipo === "pdf" && /^10\./.test(d.nome || d.ficheiro || ""));
   if (i < 0) i = ds.findIndex(d => d.tipo === "pdf");
-  viewDrawing("desenhosGerais", Math.max(0, i), id);
+  viewDrawing("desenhosGerais", Math.max(0, i), id, a);
 }
 function productionOperations(lojas) {
   const entries = lojas.filter(shop => shop.estado === "Em produção").flatMap(shop =>
     (shop.itens || []).flatMap(item => {
-      const article = S.artigos[item.artigoId];
+      const article = articleForItem(item);
+      if (!article) return [];
       return rotaOf(article || {}).filter(sector => (!S.prodSector || S.prodSector === sector)
         && poleMatches(S.prodPole, locate(shop.id, item.uid, sector)))
         .map(sector => ({shop, item, ref: article.ref, sector}));
@@ -2082,13 +2121,13 @@ function vProducao(){
   const {lojas, linhas, cons, artigosList} = prodData();
   const multi = lojas.length > 1;
   const totPecas = linhas.reduce((s,r)=>s+r.total,0);
-  const semCodigos = [...new Set(lojas.flatMap(l => (l.itens||[]).filter(i => prodInc(l, i)).map(i => S.artigos[i.artigoId]).filter(a => a && !(a.codigos||[]).length).map(a => a.ref||a.nome)))];
+  const semCodigos = [...new Set(lojas.flatMap(l => (l.itens||[]).filter(i => prodInc(l, i)).map(i => articleForItem(i)).filter(a => a && !(a.codigos||[]).length).map(a => a.ref||a.nome)))];
   let table;
   if (!lojas.length) table = `<div class="card empty"><h3>Escolha um ou mais projetos</h3><p>A lista de corte multiplica as peças de cada artigo pela quantidade pedida no projeto e junta as peças iguais.</p></div>`;
   else if (S.prodMode === "consolidado"){
     let prev = null;
     const body = cons.map(r => { let g = ""; if (grupoOf(r) !== prev){ prev = grupoOf(r); g = `<tr class="grp"><td colspan="${COLS.length+1}">${esc(prev || "Sem material")}</td></tr>`; }
-      return g + `<tr><td class="num"><b>${fmt(r.total)}</b></td>${COLS.slice(1).map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="muted mono" style="font-size:11.5px">${Object.entries(r.origens).map(([k,v])=>artLink(r.origIds[k], k)+": "+fmt(v)).join(" · ")}</td></tr>`; }).join("");
+      return g + `<tr><td class="num"><b>${fmt(r.total)}</b></td>${COLS.slice(1).map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="muted mono" style="font-size:11.5px">${[...r.origens.values()].map(origin => artLink(origin.articleId, origin.label, origin.revisionId)+": "+fmt(origin.quantity)).join(" · ")}</td></tr>`; }).join("");
     table = `<div class="card tw"><table class="corte" style="min-width:1500px">
       <thead>${colHeads(false, `<th rowspan="2" class="ch">Origem (artigo: qtd)</th>`)}</thead>
       <tbody>${body}</tbody>
@@ -2096,7 +2135,7 @@ function vProducao(){
   }
   else table = `<div class="card tw"><table class="corte" style="min-width:1600px">
       <thead><tr>${multi?'<th rowspan="2" class="ch">Projeto</th>':""}<th rowspan="2" class="ch">Artigo</th><th rowspan="2" class="ch">Qtd art.</th>${colHeads().replace(/^<tr>|<\/tr><tr>[\s\S]*$/g,"")}<th rowspan="2" class="ch">Total</th></tr><tr>${colHeads().split("</tr><tr>")[1]}</thead>
-      <tbody>${linhas.map(r=>`<tr>${multi?`<td>${esc(r.loja)}</td>`:""}<td class="mono">${artLink(r.artId, r.ref||r.artigo)}</td><td class="num">${fmt(r.artQtd)}</td>${COLS.map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`).join("")}</tbody>
+      <tbody>${linhas.map(r=>`<tr>${multi?`<td>${esc(r.loja)}</td>`:""}<td class="mono">${artLink(r.artId, r.ref||r.artigo, r.revisionId)}</td><td class="num">${fmt(r.artQtd)}</td>${COLS.map(c=>`<td class="${c.n?"num":c.c?"pc":""} ${c.mono?"mono":""} ${c.g==="cor"?"hl":""}">${esc(r[c.k])}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`).join("")}</tbody>
       <tfoot><tr><td colspan="${COLS.length+(multi?3:2)}">${linhas.length} linhas</td><td class="num">${fmt(totPecas)}</td></tr></tfoot></table></div>`;
   return `
   <div class="bar prod-head">
@@ -2109,7 +2148,7 @@ function vProducao(){
   </div>
   ${actions?.includes("cut.export") ? lojas.filter(l => l.estado === "Em produção" && (!S.prodSector || S.prodSector === "corte") &&
     (l.itens || []).some(i => locate(l.id, i.uid, "corte") && poleMatches(S.prodPole, locate(l.id, i.uid, "corte"))
-      && compsOf(S.artigos[i.artigoId] || {}).some(c => c.processo.includes("corte"))))
+      && compsOf(articleForItem(i) || {}).some(c => c.processo.includes("corte"))))
     .map(l => `<a class="btn" href="${esc(cutListUrl(l.id, S.prodPole))}" aria-label="Exportar lista de corte (CSV) · ${esc(l.nome)}">Exportar lista de corte (CSV) · ${esc(l.nome)}</a>`).join("") : ""}
   <div class="card pad" style="display:flex;flex-direction:column;gap:8px">
     <div class="bar prod-projects-head"><b>Projetos</b><span class="muted">${lojas.length} de ${all.length} selecionados</span><span class="grow"></span><button class="btn sm ghost" data-act="psel-all">Todos os ativos</button><button class="btn sm ghost" data-act="psel-none">Limpar</button></div>
@@ -2173,6 +2212,10 @@ function artigoForm(a = {}, dupFrom){
   <form class="body form" id="f-art">
     <label>Referência<input class="in mono" id="fa-ref" name="ref" required value="${esc(a.ref||"")}" placeholder="Ex.: LAC-MOB-001"></label>
     <label>Categoria<input class="in" id="fa-cat" name="categoria" list="dl-cat" value="${esc(a.categoria||"")}" placeholder="Ex.: Mesa, Expositor, Balcão"><datalist id="dl-cat">${cats.map(c=>`<option value="${esc(c)}">`).join("")}</datalist></label>
+    <label class="full">Âmbito<select class="in" name="projectId" ${a.id ? "disabled" : ""}>
+      <option value="">Global</option>
+      ${sortedLojas().map(l => `<option value="${esc(l.id)}" ${a.projectId === l.id ? "selected" : ""}>Projeto ${esc(l.nome)}</option>`).join("")}
+    </select></label>
     <label class="full"><span id="fa-customer-label">Cliente</span><select class="in" name="customerId" aria-labelledby="fa-customer-label">
       <option value="">Geral (todos os clientes)</option>
       ${customers.map(row => `<option value="${esc(row.id)}" ${a.customerId === row.id ? "selected" : ""}>${esc(row.name)}${row.active ? "" : " (arquivado)"}</option>`).join("")}
@@ -2320,10 +2363,10 @@ function pickerModal(l){
     return matchesCustomer(a, customerMode);
   };
   const draw = () => {
-    const list = sortedArtigos().filter(a => matchesPickerCustomer(a) && (!q || [a.ref,a.nome,a.categoria,customerName(a,"")].join(" ").toLowerCase().includes(q)));
+    const list = sortedArtigos().filter(a => (!a.projectId || a.projectId === l.id) && matchesPickerCustomer(a) && (!q || [a.ref,a.nome,a.categoria,customerName(a,"")].join(" ").toLowerCase().includes(q)));
     putMarkup($("#pk-list", m), list.length ? `<table class="rt"><thead><tr><th style="width:36px"></th><th style="width:64px"></th><th>Referência</th><th>Artigo</th>${hasCustomers ? "<th>Cliente</th>" : ""}<th>Categoria</th><th style="width:100px">Qtd</th></tr></thead><tbody>${list.map(a=>`
       <tr><td><input type="checkbox" id="pk-c-${esc(a.id)}" data-id="${esc(a.id)}" ${sel[a.id]?"checked":""} aria-label="Selecionar ${esc(a.ref)}"></td><td>${miniThumb(a)}</td>
-      <td class="mono">${esc(a.ref)}</td><td>${esc(a.nome)} ${inStore.has(a.id)?'<span class="tag">já no projeto</span>':""}</td>${hasCustomers ? `<td class="muted">${esc(customerName(a, "Geral"))}</td>` : ""}<td class="muted">${esc(a.categoria||"")}</td>
+      <td class="mono">${esc(a.ref)}<br><span class="muted">${esc(articleScope(a))}</span></td><td>${esc(a.nome)} ${inStore.has(a.id)?'<span class="tag">já no projeto</span>':""}</td>${hasCustomers ? `<td class="muted">${esc(customerName(a, "Geral"))}</td>` : ""}<td class="muted">${esc(a.categoria||"")}</td>
       <td><input class="in n" style="width:80px" type="number" min="1" id="pk-n-${esc(a.id)}" data-qid="${esc(a.id)}" value="${sel[a.id]||1}" aria-label="Quantidade"></td></tr>`).join("")}</tbody></table>`
       : `<div class="empty">${Object.keys(S.artigos).length?"Nenhum artigo encontrado.":"A biblioteca está vazia. Crie artigos primeiro."}</div>`);
     $("#pk-info", m).textContent = Object.keys(sel).length + " selecionados";
@@ -2343,7 +2386,7 @@ function pickerModal(l){
     const targetZone = $("#pk-zona", m)?.value || "";
     const loja = clean(S.lojas[l.id]); loja.itens = loja.itens || [];
     for (const id of ids){
-      const ex = loja.itens.find(i => i.artigoId === id && !i.dataEntrega && (i.zonaId || "") === targetZone);
+      const ex = loja.itens.find(i => i.artigoId === id && (i.revisionId || null) === (S.artigos[id]?.approvedRevisionId || null) && !i.dataEntrega && (i.zonaId || "") === targetZone);
       if (ex) ex.qtd = num(ex.qtd) + sel[id]; else loja.itens.push({uid:rid(), artigoId:id, qtd:sel[id], dataEntrega:"", obs:"", zonaId: targetZone});
     }
     loja.id = l.id; saveLoja(loja); closeModal(); render(true); toast(ids.length + " artigo(s) adicionados.");
@@ -2504,7 +2547,7 @@ async function importArtigos(){
     const iRef = h.findIndex(x => /ref|c[oó]d/i.test(x)), iNome = h.findIndex(x => /desig|nome|desc|artigo/i.test(x)), iCat = h.findIndex(x => /cat|fam|tipo/i.test(x)), iDim = h.findIndex(x => /dim|medida/i.test(x));
     const hasHead = iRef >= 0 || iNome >= 0;
     const data = hasHead ? rows.slice(1) : rows;
-    const existing = new Set(Object.values(S.artigos).map(a => String(a.ref||"").toLowerCase()));
+    const existing = new Set(Object.values(articlesByReference()).map(a => String(a.ref||"").toLowerCase()));
     const preview = [];
     let skip = 0;
     for (const r of data){
@@ -2569,7 +2612,7 @@ const qtdFromNome = n => { const m = String(n).match(/(\d+(?:[.,]\d+)?)\s*UN\b/i
 const nomeLimpo = n => String(n).replace(/\.(lnk|url)$/i, "").replace(/\s*-\s*(atalho|shortcut)$/i, "").trim();
 async function lojaDrop(lojaId, dt){
   const l = S.lojas[lojaId]; if (!l) return;
-  const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
+  const byRef = articlesByReference(lojaId);
   const findArt = nome => { const n = nomeLimpo(nome); const r = refFromFolder(n).toLowerCase(); return byRef[r] || byRef[n.toLowerCase()] || byRef[(n.split(/\s+-\s+|\s+/)[0]||"").toLowerCase()]; };
   const parece = nome => /\d+\s*UN\b/i.test(nome) || !!findArt(nome);
   // nomes de topo; se for uma pasta "mãe" (ex.: 036_0028 - LACOSTE - FUNCHAL), lê as subpastas
@@ -2615,7 +2658,7 @@ async function lojaDrop(lojaId, dt){
         nf++; return; }
       const cb = $(`[data-dc="${i}"]`, m); if (cb && !cb.checked) return;
       const q = Math.round(num($(`[data-dq="${i}"]`, m).value)); if (q <= 0) return;
-      const ex = loja.itens.find(it => it.artigoId === x.a.id && !it.dataEntrega);
+      const ex = loja.itens.find(it => it.artigoId === x.a.id && (it.revisionId || null) === (x.a.approvedRevisionId || null) && !it.dataEntrega);
       if (ex) ex.qtd = modo === "soma" ? num(ex.qtd) + q : q; else loja.itens.push({uid: rid(), artigoId: x.a.id, qtd: q, dataEntrega: "", obs: ""});
       n++;
     });
@@ -2681,7 +2724,7 @@ async function importPasta(files){
     }
   }
   if (!refs.size) return toast("Não encontrei subpastas de referência dentro da pasta escolhida.");
-  const byRef = {}; Object.values(S.artigos).forEach(a => byRef[String(a.ref||"").toLowerCase()] = a);
+  const byRef = articlesByReference();
   const comImg = [...refs.values()].filter(x => x.img).length;
   const comPdf = [...refs.values()].filter(x => x.pdf.length > 0).length;
   const comXls = [...refs.values()].filter(x => !x.pdf.length && x.xls.length > 0).length;
@@ -2856,6 +2899,9 @@ function corteAoa(rows, cab = [], extraHead = [], extraCols = () => [], orl = "O
 // ---- Criar lista de corte: loja inteira ou um artigo, com as quantidades multiplicadas ----
 function criarListaModal(){
   const lojas = sortedLojas(), arts = Object.values(S.artigos).filter(a => (a.codigos||[]).length).sort((x,y) => String(x.ref).localeCompare(String(y.ref), "pt", {numeric:true}));
+  const counts = new Map();
+  arts.forEach(a => counts.set(String(a.ref).toLowerCase(), (counts.get(String(a.ref).toLowerCase()) || 0) + 1));
+  const choice = a => counts.get(String(a.ref).toLowerCase()) > 1 ? `${a.ref} · ${articleScope(a)}` : String(a.ref);
   const st = {tipo: "loja", loja: (lojas.find(l => S.prodSel.has(l.id)) || lojas[0] || {}).id || "", art: "", qtd: 1, lojaArt: "", porArtigo: false};
   const m = openModal(`<header><h2>Criar lista de corte</h2><button class="btn ghost" data-close>✕</button></header>
   <div class="body">
@@ -2865,7 +2911,7 @@ function criarListaModal(){
     </div>
     <div id="cl-arts" style="display:none"></div>
     <div id="cl-art" style="display:none">
-      <label class="clf">Artigo<input class="in" id="cl-a" list="cl-al" placeholder="Escreva a referência…" autocomplete="off"><datalist id="cl-al">${arts.map(a => `<option value="${esc(a.ref)}">${esc(a.nome||"")}</option>`).join("")}</datalist></label>
+      <label class="clf">Artigo<input class="in" id="cl-a" list="cl-al" placeholder="Escreva a referência…" autocomplete="off"><datalist id="cl-al">${arts.map(a => `<option value="${esc(choice(a))}">${esc(a.nome||"")}</option>`).join("")}</datalist></label>
       <div class="bar" style="margin-top:8px">
         <label class="clf" style="flex:1">Quantidade do projeto (opcional)<select class="in" id="cl-la"><option value="">— indicar à mão —</option></select></label>
         <label class="clf">Quantidade de móveis<input class="in" id="cl-q" type="number" min="1" step="1" value="1" style="width:120px"></label>
@@ -2875,11 +2921,11 @@ function criarListaModal(){
   </div>
   <footer><span class="muted" id="cl-st" style="font-size:12.5px"></span><span style="flex:1"></span><button class="btn" data-close>Cancelar</button><button class="btn" id="cl-xls">Exportar Excel</button><button class="btn pri big" id="cl-pdf" title="Por artigo: lista de corte com as quantidades + desenho 10.">PDF lista + desenhos</button></footer>`);
   if (st.loja) $("#cl-l", m).value = st.loja;
-  const artDe = () => arts.find(a => String(a.ref).toLowerCase() === $("#cl-a", m).value.trim().toLowerCase());
+  const artDe = () => arts.find(a => choice(a).toLowerCase() === $("#cl-a", m).value.trim().toLowerCase());
   const dados = () => {
     if (st.tipo === "loja"){
       const l = S.lojas[$("#cl-l", m).value]; if (!l) return null;
-      const itens = (l.itens||[]).map(it => ({it, a: S.artigos[it.artigoId]})).filter(x => x.a && num(x.it.qtd) > 0 && prodInc(l, x.it));
+      const itens = (l.itens||[]).map(it => ({it, a: articleForItem(it)})).filter(x => x.a && num(x.it.qtd) > 0 && prodInc(l, x.it));
       return {titulo: l.nome, sub: [l.codigo ? "Encomenda " + l.codigo : "", l.cidade || ""].filter(Boolean).join(" · "), itens: itens.map(x => ({a: x.a, q: num(x.it.qtd)})), loja: l};
     }
     const a = artDe(); if (!a) return null;
@@ -2899,7 +2945,7 @@ function criarListaModal(){
     }
     const d = dados();
     if (!d){ putMarkup($("#cl-prev", m), `<span class="muted">${st.tipo === "loja" ? "Escolha um projeto." : "Escolha um artigo da biblioteca (com lista de corte)."}</span>`); $("#cl-xls", m).disabled = true; return; }
-    const ls = linhasDe(d), semLista = st.tipo === "loja" ? (d.loja.itens||[]).map(i => S.artigos[i.artigoId]).filter(a => a && !(a.codigos||[]).length) : [];
+    const ls = linhasDe(d), semLista = st.tipo === "loja" ? (d.loja.itens||[]).map(i => articleForItem(i)).filter(a => a && !(a.codigos||[]).length) : [];
     const mats = new Set(ls.map(grupoOf));
     putMarkup($("#cl-prev", m), `<b>${esc(d.titulo)}</b>${d.sub ? ` · <span class="muted">${esc(d.sub)}</span>` : ""}<br>
       ${fmt(d.itens.length)} artigo(s) · ${fmt(d.itens.reduce((s,x) => s + x.q, 0))} móveis · <b>${fmt(ls.length)}</b> linhas · <b>${fmt(ls.reduce((s,r) => s + num(r.qtd), 0))}</b> peças · ${mats.size} materiais
@@ -3100,7 +3146,7 @@ function matCode(r){
 function corteLojaAoa(lojas){
   // ordem: loja → artigos pela ordem do projeto → peças pela ordem da lista de corte do artigo
   const itens = [];
-  for (const l of lojas) for (const it of (l.itens||[])){ const a = S.artigos[it.artigoId]; if (a && prodInc(l, it)) itens.push({a, q: num(it.qtd), loja: l.nome || ""}); }
+  for (const l of lojas) for (const it of (l.itens||[])){ const a = articleForItem(it); if (a && prodInc(l, it)) itens.push({a, q: num(it.qtd), loja: l.nome || ""}); }
   return corteItensAoa(itens);
 }
 function corteItensAoa(itens){
@@ -3152,11 +3198,11 @@ function prodSheets(){
   const {lojas, linhas, cons, artigosList} = prodData();
   const hoje = new Date().toLocaleDateString("pt-PT");
   const cab = [["FAMO — Lista de produção"],["Projetos", lojas.map(l=>l.nome).join(", ")],["Entrega", lojas.map(l=>fmtDate(l.dataEntrega)).join(", ")],["Gerado em", hoje],[]];
-  const s1 = corteAoa(cons.map(r => ({...r, qtd: r.total})), cab, ["Origem"], r => [Object.entries(r.origens).map(([k,v])=>k+": "+v).join("; ")]);
+  const s1 = corteAoa(cons.map(r => ({...r, qtd: r.total})), cab, ["Origem"], r => [[...r.origens.values()].map(origin => origin.label+": "+origin.quantity).join("; ")]);
   const s2 = [...cab, ["Projeto","Referência","Artigo","Qtd art.", ...COLS.map(c => (c.g ? {fin:"Final ",cor:"Corte ",orl:"Orla "}[c.g] : "") + c.t), "Total"], ...linhas.map(r=>[r.loja,r.ref,r.artigo,r.artQtd, ...COLS.map(c => c.n ? (num(r[c.k])||r[c.k]) : r[c.k]), r.total])];
   const s3 = [...cab, ["Projeto","Referência","Artigo","Qtd","Entrega","Obs."], ...artigosList.map(a=>[a.loja,a.ref,a.nome,a.qtd,fmtDate(a.entrega),a.obs])];
   const s4 = [...cab, ["Projeto","Referência","Artigo","Qtd","Fase atual","Avanço %", ...SETORES.map(x=>x.t)]];
-  for (const l of lojas) for (const it of (l.itens||[])){ const a = S.artigos[it.artigoId]; const st = itemStatus(l.id, it); if (!a || !st) continue;
+  for (const l of lojas) for (const it of (l.itens||[])){ const a = articleForItem(it); const st = itemStatus(l.id, it); if (!a || !st) continue;
     s4.push([l.nome, a.ref, a.nome, num(it.qtd), st.fase==="sem"?"Sem gama operatória":st.fase==="concluido"?"Concluído":setorT(st.fase), Math.round(st.pct*100), ...SETORES.map(x=>{ const c = st.per[x.k]; return c.st==="na" ? "" : c.st==="done" ? "OK" : `${c.done}/${c.need}`; })]); }
   return {lojas, sheets:[["Estado de fabrico", s4, [22,14,30,6,16,9,...SETORES.map(()=>10)]],["Lista de corte", s1, [5,7,7,5,7,7,5,16,16,8,34,30,5,5,5,5,5,6,40]],["Corte por artigo", s2, [20,14,20,8,5,7,7,5,7,7,5,16,16,8,34,30,5,5,5,5,5,6,8]],["Artigos", s3, [22,14,34,6,12,24]]]};
 }
@@ -3191,8 +3237,8 @@ async function uploadDrawings(field, files){
   const art = clean(S.artigos[a.id]); art.id = a.id; art[field] = [...(art[field]||[]), ...add];
   saveArtigo(art); render(true); toast(`${add.length} desenho(s) carregados.`);
 }
-function viewDrawing(field, i, artId) {
-  const article = S.artigos[artId || S.id];
+function viewDrawing(field, i, artId, selectedArticle) {
+  const article = selectedArticle || S.artigos[artId || S.id];
   const list = article?.[field] || [];
   if (!list[i]) return;
   showViewer({
@@ -3296,7 +3342,7 @@ listen(document, "click", async e => {
     case "fhist": S.fabHist = t.dataset.h === "1"; S.fabLoja = null; render(true); break;
     case "upload": $("#file-"+t.dataset.f).click(); break;
     case "ver": viewDrawing(t.dataset.f, i); break;
-    case "ver-geral": verGeral(t.dataset.id); break;
+    case "ver-geral": verGeral(t.dataset.id, t.dataset.revision); break;
     case "dup": { const c = clean(a); c.id = a.id; const L = c[t.dataset.f]; [L[i-1], L[i]] = [L[i], L[i-1]]; saveArtigo(c); render(true); break; }
     case "rm-desenho": {
       const d = a[t.dataset.f][i];
@@ -3352,6 +3398,7 @@ listen(document, "change", e => {
   else if (act === "f-customer"){ S.fCustomer = t.value; render(true); }
   else if (act === "f-art-customer"){ S.fArtCustomer = t.value; render(true); }
   else if (act === "f-art-zone"){ S.fArtZone = t.value; render(true); }
+  else if (act === "f-art-scope"){ S.fArtScope = t.value; render(true); }
   else if (act === "art-sel"){ if (t.checked) S.artSel.add(t.dataset.id); else S.artSel.delete(t.dataset.id); render(true); }
   else if (act === "art-sel-all"){
     const q = S.q.toLowerCase();

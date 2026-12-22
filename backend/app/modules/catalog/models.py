@@ -4,7 +4,7 @@ from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, String,
+    JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, PrimaryKeyConstraint, String,
     UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -15,12 +15,19 @@ from app.db.base import Base
 
 class Article(Base):
     __tablename__ = "catalog_article"
-    __table_args__ = (CheckConstraint("furniture_quantity > 0", name="quantity_positive"),)
+    __table_args__ = (
+        CheckConstraint("furniture_quantity > 0", name="quantity_positive"),
+        Index("uq_catalog_article_global_reference", "reference", unique=True,
+              postgresql_where=text("project_id IS NULL")),
+        Index("uq_catalog_article_project_reference", "project_id", "reference", unique=True,
+              postgresql_where=text("project_id IS NOT NULL")),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     lacoste_id: Mapped[str | None] = mapped_column(String(500), unique=True)
     lacoste_data: Mapped[dict | None] = mapped_column(JSONB)
-    reference: Mapped[str] = mapped_column(String(64), unique=True)
+    reference: Mapped[str] = mapped_column(String(64))
+    project_id: Mapped[str | None] = mapped_column(String(500))
     name: Mapped[str] = mapped_column(String(180))
     category: Mapped[str] = mapped_column(String(100))
     description: Mapped[str]
@@ -130,3 +137,60 @@ class Document(Base):
     kind: Mapped[str] = mapped_column(String(16))
     name: Mapped[str] = mapped_column(String(180))
     media_type: Mapped[str] = mapped_column(String(32))
+
+
+class ArticleRevision(Base):
+    __tablename__ = "catalog_article_revision"
+    __table_args__ = (
+        UniqueConstraint("article_id", "revision_code"),
+        CheckConstraint("status IN ('draft', 'approved', 'obsolete')", name="status_known"),
+        CheckConstraint(
+            "(status = 'draft' AND snapshot IS NULL AND approved_by IS NULL AND approved_at IS NULL) OR "
+            "(status IN ('approved', 'obsolete') AND snapshot IS NOT NULL "
+            "AND approved_by IS NOT NULL AND approved_at IS NOT NULL)",
+            name="approval_fields",
+        ),
+        Index("uq_catalog_revision_draft", "article_id", unique=True,
+              postgresql_where=text("status = 'draft'")),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    article_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article.id", ondelete="CASCADE"), index=True)
+    revision_code: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    supersedes_id: Mapped[UUID | None] = mapped_column(ForeignKey("catalog_article_revision.id"))
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("user_account.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("user_account.id", ondelete="RESTRICT"))
+    approved_at: Mapped[datetime | None]
+    snapshot: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class RevisionDocument(Base):
+    __tablename__ = "catalog_revision_document"
+
+    revision_id: Mapped[UUID] = mapped_column(
+        ForeignKey("catalog_article_revision.id", ondelete="CASCADE"), primary_key=True
+    )
+    blob_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_blob.id", ondelete="RESTRICT"), primary_key=True)
+
+
+class LegacyArticleSnapshot(Base):
+    """Technical content captured without a recorded approval."""
+
+    __tablename__ = "catalog_legacy_snapshot"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    article_id: Mapped[UUID] = mapped_column(index=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+
+
+class LegacySnapshotDocument(Base):
+    __tablename__ = "catalog_legacy_snapshot_document"
+
+    snapshot_id: Mapped[UUID] = mapped_column(
+        ForeignKey("catalog_legacy_snapshot.id", ondelete="CASCADE"), primary_key=True
+    )
+    blob_id: Mapped[UUID] = mapped_column(
+        ForeignKey("catalog_blob.id", ondelete="RESTRICT"), primary_key=True, index=True
+    )
