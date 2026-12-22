@@ -113,7 +113,7 @@ Convenção: FAM-xxx identifica tarefas estáveis, com âmbito independente e cr
 |---|---|---|---|
 | FAM-001 | Aprovar MVP, piloto, responsáveis e fonte de verdade | — | Zona/artigos elegíveis, responsáveis GT/produção/TI, processo paralelo e fronteiras aprovados |
 | FAM-002 | Recolher LM e Excel otimizador de referência | — | Amostras autorizadas, unidades, códigos, veio, cabeçalhos, semântica LOJA, exemplos de erros e hierarquia documentados |
-| FAM-003 | Validar regra de corte duplo e exceções | 002 | Largura base/final, orla de topo, 119/120 mm, quantidade ímpar e excedente aprovados pela produção |
+| FAM-003 | Validar regra de corte duplo e exceções | 002 | Decisões aprovadas pelo Product Owner e registadas em D14; validação operacional e ensaio no otimizador permanecem posteriores |
 | FAM-004 | Levantamento dos polos, setores, percursos e terminais | — | Cadastro mínimo real; browser, toque, rede e resolução testados |
 | FAM-005 | Autorizar repo, CI, host, acesso, TLS, backups | — | TI aprova propriedade, segurança, recursos e destino dos dados; plano de recuperação com RPO/RTO |
 | FAM-006 | Aprovar matriz de acessos e regras de regularização | 001,004 | Identidade, revisão, desbloqueio, qualidade, correção e âmbito de acesso aceites |
@@ -155,7 +155,7 @@ Referências: FS-020/030–033; AC-01–03; DM-T01–03; TA-09/11. Importação 
 | FAM-030 | Percursos técnicos e operacionais | 016,022 | Matriz editável, sequência, dependências e polo por operação; montagem flexível; sugestões simples |
 | FAM-031 | Núcleo transacional de necessidades, saldos e reservas | 022,014 | Modelo de movimentos, idempotência e locks; sem dupla alocação nem saldos negativos |
 | FAM-032 | Libertação projeto/zona/artigo e quantidades | 025,030,031,006 | Revisão/percurso fixados; libertação confirmada apenas quando necessidades e operações elegíveis estiverem criadas e disponíveis (D04); restante projeto continua em desenho |
-| FAM-033 | Regra RF-CORTE-001 e exceções | 003,030,031 | Melamina com orla de topo e largura <120 mm: 2L+10; ceil(Q/2); preservar origem, exceções e excedentes |
+| FAM-033 | Regra RF-CORTE-001 e exceções | 003,030,031 | Conforme D14: qualquer material elegível com `X` em L1 ou L2; largura final L; abaixo de 85 mm, `ceil(Q/2)` tiras de `máx(120, 2L+10)` mm e descarte do excedente ímpar; de 85 inclusive a menos de 120 mm, uma tira de 120 mm por peça com `desfiar a L`; a partir de 120 mm, corte normal; sinalizar largura final ausente, zero ou inválida. Desligar caso a caso com autorização de Superadmin, Admin, Gabinete Técnico ou Responsável de Produção; preservar origem e rastreabilidade |
 | FAM-034 | Lote de produção e histórico | 032,033 | Seleção de necessidades elegíveis; reserva atómica; reexportação não lança novamente |
 | FAM-035 | Exportador XLSX FAMO | 002,034 | Folha e colunas A–L conforme contrato; códigos/unidades/medidas aprovados; golden tests e pré-visualização |
 | FAM-036 | Ensaio no otimizador real | 035,003 | Importação autorizada e reconciliação de cada linha/quantidade; evidência de aceitação pela produção |

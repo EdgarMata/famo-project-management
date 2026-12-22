@@ -177,29 +177,38 @@ Perfil provisório de exportação, folha `Lista de corte`:
 
 Preservar os cabeçalhos e a ordem até validação real. O HTML existente exclui ferragens, converte códigos de materiais e multiplica quantidades. A nova seleção deve limitar-se a componentes efetivamente destinados ao corte de placas. Códigos, campos obrigatórios, unidades, formatação, restrições de veio e semântica de LOJA fora do retail devem ser testados no otimizador. Não introduzir colunas adicionais sem validar compatibilidade. Se uma linha tiver múltiplas origens e o formato não as suportar, manter linhas distintas ou uma associação interna validada.
 
-### FS-043 — RF-CORTE-001: melaminas estreitas (C/P/V)
+<a id="fs-043--rf-corte-001-melaminas-estreitas-cpv"></a>
 
-C: material melamina, largura estritamente inferior a 120 mm, orla de topo. Cortar dois componentes com acréscimo total de 10 mm para desfiamento posterior. Exceções analisadas caso a caso.
+### FS-043 — RF-CORTE-001: corte de peças estreitas (C/P/V)
 
-- Largura da tira = 2 × largura da peça + 10 mm.
-- Quantidade de tiras = arredondamento por excesso de quantidade de peças / 2. O PRD regista este comportamento como confirmado; validar com a fábrica antes de lançar produção real.
-- A dimensão de corte transformada e a quantidade de tiras são informação operacional; não substituem a BOM original.
+C: conforme **D14**, aplicar a qualquer material da lista de corte elegível com orla de topo, identificada por `X` em `L1` ou `L2`; `C1` ou `C2` isoladamente não identificam orla de topo. A referência `L` é a largura final, em mm:
+
+- `0 < L < 85`: corte duplo; largura da tira `máx(120, 2 × L + 10)` mm e `ceil(Q/2)` tiras para Q peças. Se Q for ímpar, a eventual peça excedente é descartada.
+- `85 ≤ L < 120`: uma tira de 120 mm por peça, com a indicação `desfiar a L`; não há corte duplo nem excedente por quantidade ímpar.
+- `L ≥ 120`: corte normal.
+- Se a largura final estiver em falta, a zero ou inválida, sinalizar a linha para revisão, sem a substituir automaticamente pela largura de corte.
+- A dimensão de corte transformada e a quantidade de tiras são informação operacional; não substituem a BOM original. A seleção de componentes para corte de placas continua sujeita à FS-042.
+- Deve ser possível desligar a regra caso a caso, com autorização de Superadmin, Admin, Gabinete Técnico ou Responsável de Produção.
 - P: opções automático, não aplicar, personalizado; guardar motivo e autor de exceção; parâmetros versionados e configuráveis.
-- V: confirmar se a largura de referência é a final ou a largura de corte base, identificar os campos concretos de orla de topo e esclarecer outras exceções, sequência de orlagem/desfiamento e destino dos excedentes.
+- V: clarificar a sequência de orlagem/desfiamento, a confirmação das peças conformes, quantidades não inteiras e os detalhes de registo da exceção e do descarte.
 
 | Caso | Entrada | Resultado esperado com regra padrão |
 |---|---|---|
-| A | Melamina, 80 mm, orla de topo, 10 peças | 5 tiras de 170 mm; 10 peças após desfiar |
-| B | Melamina, 80 mm, orla de topo, 5 peças | 3 tiras de 170 mm; potencial de 6 peças; 1 excedente |
-| C | Melamina, 119 mm, orla de topo, 2 peças | 1 tira de 248 mm |
-| D | Melamina, 120 mm, orla de topo | Regra não aplicável |
-| E | Melamina, 80 mm, sem orla de topo | Regra não aplicável |
-| F | MDF não melamínico, 80 mm, orla de topo | Regra não aplicável |
-| G | Melamina, 80 mm, exceção autorizada | Aplicar dimensões/quantidades aprovadas para a exceção |
+| A | Melamina, final 84 mm, `L1=X`, 2 peças | 1 tira de 178 mm; potencial de 2 peças |
+| B | Melamina, final 84 mm, `L1=X`, 3 peças | 2 tiras de 178 mm; potencial de 4 peças; 1 excedente descartado |
+| C | Melamina, final 85 mm, `L2=X`, 3 peças | 3 tiras de 120 mm, `desfiar a 85 mm`; sem excedente |
+| D | Melamina, final 119 mm, `L1=X`, 2 peças | 2 tiras de 120 mm, `desfiar a 119 mm` |
+| E | Melamina, final 120 mm, `L1=X` | Corte normal |
+| F | Melamina, final 50 mm, `L1=X`, 3 peças | 2 tiras de 120 mm; fórmula de 110 mm elevada ao mínimo; 1 excedente descartado |
+| G | MDF não melamínico, final 80 mm, `L1=X`, 3 peças | 2 tiras de 170 mm; potencial de 4 peças; 1 excedente descartado |
+| H | Melamina, final 80 mm, sem `X` em `L1/L2` | Corte normal |
+| I | Melamina, final 99 mm, corte 120 mm, `L1=X`, 3 peças | 3 tiras de 120 mm, `desfiar a 99 mm`; sem excedente |
+| J | Largura final em falta, a zero ou inválida | Sinalizar a linha para revisão |
+| K | Final 80 mm, `L1=X`, regra desligada por perfil autorizado | Corte normal |
 
-Uma tira cortada não equivale automaticamente a duas peças conformes; confirmar resultado na operação de desfiamento. A regra antiga de 100 mm + 26 mm não deve ser aplicada.
+Uma tira cortada não equivale automaticamente a duas peças conformes; confirmar resultado na operação de desfiamento. A regra atual de 100 mm + 26 mm permanece na aplicação existente, mas não deve ser reutilizada na implementação futura.
 
-Aceitação: libertar somente uma zona e exportar apenas necessidades elegíveis; exportar novamente sem duplicar lançamento; executar casos A–G; validar um Excel no otimizador real e reconciliar quantidades com a origem.
+Aceitação: libertar somente uma zona e exportar apenas necessidades elegíveis; exportar novamente sem duplicar lançamento; executar casos A–K e verificar permissões; validar um Excel no otimizador real e reconciliar quantidades com a origem.
 
 ## 7. Fabrico e picagens
 
@@ -424,7 +433,7 @@ Os dados abaixo são fictícios. Os cenários são critérios candidatos, não r
 | AC-03 | Importar LM e repetir importação | Pré-visualização e ausência de duplicados | FS-033 |
 | AC-04 | Libertar uma zona enquanto outra está em desenho | Trabalho elegível disponível imediatamente, restante não libertado | FS-041 |
 | AC-05 | Reexportar lote e tentar lançar mesma quantidade | Mesmo histórico de lançamento, sem duplicação | FS-042 |
-| AC-06 | Casos melamina 119/120 mm, orla e quantidade ímpar | Regra e exceções conforme FS-043; excedente identificado | FS-043 |
+| AC-06 | Casos de materiais elegíveis, limites 84/85 e 119/120 mm, orla e quantidade ímpar | Regra e exceções conforme FS-043; excedente identificado e descartado | FS-043 |
 | AC-07 | Testar Excel real no otimizador | Formato aceite e quantidades/dimensões reconciliadas | FS-042/043 |
 | AC-08 | Dois operadores no mesmo terminal Ubuntu | Identidade de cada picagem preservada | FS-010/012/051 |
 | AC-09 | Duas submissões concorrentes para últimas unidades | Apenas quantidade elegível confirmada, sem saldo negativo | FS-003/051 |
