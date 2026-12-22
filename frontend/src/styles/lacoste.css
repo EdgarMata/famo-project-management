@@ -190,7 +190,12 @@ tr.row-env td{background:var(--ok-soft)!important}
 .fl-qm{justify-content:space-between;font-weight:600;font-size:13px;padding:0!important}
 .fl-qm span{padding:0 8px}
 .fl-qm input{width:56px;height:100%;border:none;border-left:1px solid var(--ink);background:var(--warn-soft);font-size:20px;font-weight:700;text-align:center}
-.fl-logo{grid-column:3;grid-row:1 / span 3;justify-content:center;font-family:var(--font-display);font-weight:700;font-size:44px;letter-spacing:.02em;border-right:none!important}
+.fl-logo{grid-column:3;grid-row:1 / span 3;justify-content:center;border-right:none!important}
+.fl-logo::before{
+  content:"";width:min(148px,100%);aspect-ratio:410/104;
+  background:url("../lacoste/famo-cut-list-logo.png") center / contain no-repeat;
+}
+:root[data-theme="dark"] .fl-logo::before{background-image:url("../lacoste/famo-cut-list-logo-on-dark.svg")}
 .fl-bib,.fl-desc{grid-column:1 / span 2;font-weight:600;font-size:13px}
 .fl-desc input{flex:1;min-width:0;border:1px solid transparent;background:transparent;font-weight:600;padding:3px 4px;border-radius:4px}
 .fl-lab{justify-content:flex-end;font-size:13px}
@@ -542,7 +547,7 @@ tbody tr:last-child td{border-bottom:none}
   .fl-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .fl-ref{font-size:18px;overflow-wrap:anywhere}
   .fl-logo,.fl-rev{grid-column:1 / -1;grid-row:auto}
-  .fl-logo{font-size:28px}
+  .fl-logo::before{width:min(120px,100%)}
   .mhead{display:flex;align-items:center;gap:8px}
   .mhead h2{margin:0;flex:1;font-size:22px}
   .mhead .btn{flex:none;white-space:nowrap}

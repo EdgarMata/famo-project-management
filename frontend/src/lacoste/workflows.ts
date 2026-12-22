@@ -8,6 +8,7 @@ import type { Selection } from '../catalogue/Drawings';
 import { cutListUrl, getPilotMarks, savePilotMark } from '../catalogue/api';
 import { applyRouting, associateCnc, eligibleOperationPoles, materialLabels as TIPO_LBL, materialType as tipoMaterial, mergeCutRows, operationPoleBadge, pieceSteps } from './routingRules';
 import type { MarkSelection } from './MarkActions';
+import cutListLogo from "./famo-cut-list-logo.png?inline";
 import { createPickGestures, type PickGesture } from './pickGestures';
 import type { Platform } from './platform';
 import { fileUrl } from './platform';
@@ -1000,7 +1001,7 @@ function codesPanel(a){
     <div class="fl-grid">
       <div class="fl-ref">${esc(a.ref||"")}</div>
       <div class="fl-qm"><span>Qtd móveis</span><input id="m-qm" inputmode="decimal" value="${esc(a.qtdMoveis ?? 1)}" data-hold data-act="meta" data-f="qtdMoveis" aria-label="Quantidade de móveis"></div>
-      <div class="fl-logo" aria-label="FAMO">FAMO</div>
+      <div class="fl-logo" role="img" aria-label="FAMO"></div>
       <div class="fl-bib">BIBLIOTECA LACOSTE - LISTA DE CORTE FAMO</div>
       <div class="fl-desc"><input id="m-desc" value="${esc(a.nome||"")}" placeholder="Descrição (ex.: Painel inferior T2 | 1 peça por móvel)" data-hold data-act="meta" data-f="nome" aria-label="Descrição"></div>
       <div class="fl-lab fl-last">Data</div>
@@ -2904,6 +2905,8 @@ function artigoXlsx(a){
 }
 const JSPDF = vendorUrl("jspdf.js", "https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js");
 const AUTOTABLE = vendorUrl("jspdf-autotable.js", "https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js");
+const cutListLogoWidth = 34;
+const cutListLogoHeight = cutListLogoWidth * 104 / 410;
 
 async function loadPdfTable(){
   await loadScript(JSPDF);
@@ -2934,7 +2937,8 @@ function corteDocPdf(a, o = {}){
   doc.setFont("helvetica","bold"); doc.setFontSize(16); doc.text(String(a.ref||""), L+2, y0+8);
   doc.setFontSize(8); doc.text("Qtd móveis", xQ+2, y0+6.8);
   doc.setFontSize(14); doc.text(String(o.qtdMoveis != null ? o.qtdMoveis : (num(a.qtdMoveis)||1)), (xQ+qw+xLogo)/2, y0+8, {align:"center"});
-  doc.setFontSize(26); doc.text("FAMO", (xLogo+R)/2, y0+18, {align:"center"});
+  doc.addImage(cutListLogo, "PNG", (xLogo + R - cutListLogoWidth) / 2,
+    y0 + (28 - cutListLogoHeight) / 2, cutListLogoWidth, cutListLogoHeight);
   doc.setFontSize(8.5); doc.text(o.titulo || "BIBLIOTECA LACOSTE - LISTA DE CORTE FAMO", L+2, y0+16.8);
   doc.text(String(a.nome||""), L+2, y0+25.5);
   doc.setFont("helvetica","normal"); doc.text("Data", xQ-2, y0+33.5, {align:"right"});
@@ -2979,6 +2983,7 @@ async function listaCortePdf(d, linhasDe, onProg){
   const semDesenho = [];
   // capa com o resumo
   { const {jsPDF} = window.jspdf; const c = new jsPDF({orientation:"landscape", unit:"mm", format:"a4"});
+    c.addImage(cutListLogo, "PNG", 297 - 14 - cutListLogoWidth, 14, cutListLogoWidth, cutListLogoHeight);
     c.setFont("helvetica","bold"); c.setFontSize(20); c.text("LISTA DE CORTE FAMO", 14, 20);
     c.setFontSize(14); c.text(d.titulo + (d.sub ? "  ·  " + d.sub : ""), 14, 30);
     c.setFont("helvetica","normal"); c.setFontSize(10); c.text(`Média 6 · Lacoste — ${hoje}`, 14, 37);

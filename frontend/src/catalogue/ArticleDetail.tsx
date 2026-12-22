@@ -168,7 +168,7 @@ function CutList({ article, total, showRoute }: { article: Article; total: numbe
       <div className="fl-grid">
         <div className="fl-ref">{article.reference}</div>
         <div className="fl-qm"><span>Qtd móveis</span><input aria-label="Quantidade de móveis" value={article.furniture_quantity} readOnly /></div>
-        <div className="fl-logo" aria-label="FAMO">FAMO</div>
+        <div className="fl-logo" role="img" aria-label="FAMO" />
         <div className="fl-bib">BIBLIOTECA LACOSTE - LISTA DE CORTE FAMO</div>
         <div className="fl-desc"><input aria-label="Descrição" value={article.name} readOnly /></div>
         <div className="fl-lab fl-last">Data</div>
