@@ -126,6 +126,17 @@ A BOM é um grafo dirigido acíclico de revisões. O mesmo filho pode aparecer e
 
 Na compatibilidade Lacoste, uma linha de projeto guarda o identificador da revisão técnica aprovada que lhe foi associada. Para uma linha sem aprovação comprovada, a migração preserva o conteúdo técnico disponível nessa altura numa captura imutável. Uma linha criada sem revisão aprovada recebe a mesma indicação ao ser associada ao artigo. A captura guarda os desenhos existentes por ID e é incluída com os anexos na cópia ZIP da aplicação. Uma referência já removida e sem conteúdo técnico recuperável mantém a linha e o seu histórico.
 
+### Implementação da BOM na FAM-022
+
+A migração Alembic `20261223_0018` acrescenta `bom_version` a `catalog_article_revision` e cria `catalog_bom_line`. As revisões existentes começam sem uma árvore gravada. A lista de corte `catalog_component`, incluindo medidas finais e de corte, continua independente. Reverter para `20261222_0017` elimina as árvores e os contadores. Para recuperar essas estruturas, restaurar a cópia PostgreSQL anterior à reversão com o esquema correspondente.
+
+- A chave de uma ocorrência é o par `(revision_id, id)`. O UUID mantém-se ao mover a linha e ao copiar a revisão. A FK composta para o pai limita a hierarquia local à mesma revisão. A ordem relativa de `position` determina a sequência dos irmãos.
+- Uma ocorrência interna guarda designação, referência opcional, tipo, quantidade inteira positiva por pai, material e acabamento. As peças podem guardar comprimento, largura e espessura em bruto e de corte, em mm inteiros, sem margem automática.
+- Uma ligação `child_revision_id` fixa uma revisão aprovada ou obsoleta do mesmo projeto ou global. A identidade vem da captura aprovada. Os descendentes pertencem à revisão ligada e só podem ser consultados. O serviço rejeita ciclos locais e caminhos que voltem ao artigo de origem.
+- A leitura e gravação usam `GET` e `PUT /api/v1/articles/{article_id}/revisions/{revision_id}/bom`. A gravação exige leitura do catálogo e `library.bom`, recebe a versão lida e a lista ordenada de ocorrências locais. A transação serializa com a aprovação e incrementa a versão. Uma versão desatualizada devolve HTTP 409. A aprovação usa `revision.validate` e verifica `bom_version` (por omissão 0 para clientes anteriores). A cópia ZIP inclui as linhas e a versão de cada revisão.
+- Se a revisão ainda não tiver uma árvore gravada, a leitura apresenta o modelo «BOM 00 · Por validar», a partir dos componentes da lista de corte. Nas revisões aprovadas ou obsoletas, a origem é a captura da própria revisão. A consulta não altera a revisão e a aprovação técnica não grava o modelo. Para o adotar, grave-o num rascunho. Quantidades que não possam ser convertidas em unidades inteiras por móvel ficam por confirmar. Uma árvore gravada explicitamente vazia continua vazia.
+- O editor calcula os totais por caminho com aritmética inteira. Agrupa as folhas por revisão ligada ou identidade local dentro da revisão, tipo, designação, material, acabamento e dimensões. A quantidade de móveis é transitória.
+
 ### 6.1 Exemplo
 
 ```mermaid

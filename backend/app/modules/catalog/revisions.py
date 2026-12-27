@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.modules.catalog import bom
 from app.modules.catalog.models import Article, ArticleRevision, Blob, LegacyArticleSnapshot, LegacySnapshotDocument, RevisionDocument
 from app.modules.catalog.schemas import ArticleRead
 from app.modules.lacoste.models import OperationalRecord
@@ -76,18 +77,24 @@ def create_draft(db: Session, article_id: UUID, revision_code: str, actor_id: UU
     previous = next((row for row in revisions if row.status == "approved"), None)
     if previous is None:
         raise AppError(status_code=409, code="revision_not_approved", message="Não existe revisão aprovada.")
+    previous_lines = bom.lines_for(db, previous.id)
     article.revision = revision_code
     revision = ArticleRevision(
         article_id=article.id, revision_code=revision_code, status="draft",
         supersedes_id=previous.id, created_by=actor_id,
+        # Keep an explicitly saved empty tree empty in the successor.
+        bom_version=int(previous.bom_version > 0 and not previous_lines),
     )
     db.add(revision)
+    db.flush()
+    bom.insert_lines(db, revision.id, previous_lines)
     db.commit()
     db.refresh(revision)
     return revision
 
 
-def approve(db: Session, article_id: UUID, revision_id: UUID, actor_id: UUID) -> ArticleRevision:
+def approve(db: Session, article_id: UUID, revision_id: UUID, actor_id: UUID,
+            bom_version: int = 0) -> ArticleRevision:
     from app.modules.catalog.service import find_article
     from app.modules.lacoste.service import lock_workspace
 
@@ -96,6 +103,8 @@ def approve(db: Session, article_id: UUID, revision_id: UUID, actor_id: UUID) ->
     revision = find_revision(db, article_id, revision_id)
     if revision.status != "draft":
         raise AppError(status_code=409, code="revision_not_draft", message="A revisão não está em rascunho.")
+    bom.check_version(revision, bom_version)
+    bom.resolve(db, revision, bom.lines_for(db, revision.id))
     revision.snapshot = article_snapshot(db, article)
     revision.status = "approved"
     revision.approved_by = actor_id

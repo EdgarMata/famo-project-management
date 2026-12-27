@@ -1,6 +1,7 @@
 """Public read models. Storage paths stay internal."""
 
 from datetime import date, datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -110,3 +111,50 @@ class RevisionRead(ReadModel):
     approved_by: UUID | None
     approved_at: datetime | None
     snapshot: dict | None
+
+
+Units = Annotated[int, Field(strict=True, gt=0, le=2147483647)]
+
+
+class Occurrence(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, from_attributes=True)
+
+    id: UUID
+    parent_id: UUID | None = None
+    child_revision_id: UUID | None = None
+    kind: Literal["assembly", "part", "hardware"]
+    name: str = Field(min_length=1, max_length=180)
+    reference: str = Field(default="", max_length=80)
+    material: str = Field(default="", max_length=140)
+    finish: str = Field(default="", max_length=140)
+    quantity: Units
+    raw_length: Units | None = None
+    raw_width: Units | None = None
+    raw_thickness: Units | None = None
+    cut_length: Units | None = None
+    cut_width: Units | None = None
+    cut_thickness: Units | None = None
+
+
+class BomWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(strict=True, ge=0)
+    lines: list[Occurrence]
+
+
+class Branch(BaseModel):
+    article_id: UUID
+    revision_code: str
+    project_id: str | None
+    lines: list[Occurrence]
+
+
+class TemplateOccurrence(Occurrence):
+    quantity: Units | None
+
+
+class BomRead(BomWrite):
+    lines: list[Occurrence | TemplateOccurrence]
+    branches: dict[UUID, Branch]
+    template: bool = False

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.modules.catalog import bom
 from app.modules.catalog.models import Article, ArticleRevision, Blob, LegacyArticleSnapshot, LegacySnapshotDocument, RevisionDocument
 from app.modules.catalog.revisions import capture_legacy_article, ensure_deletable, historical_article
 from app.modules.catalog.schemas import ArticleRead
@@ -25,12 +26,13 @@ from app.modules.lacoste.project_types import restore_types, validate_project_ty
 logger = logging.getLogger("app.lacoste")
 
 
-def lock_workspace(db: Session) -> None:
-    db.execute(text("SELECT pg_advisory_xact_lock(16001204)"))
+def lock_workspace(db: Session, *, shared: bool = False) -> None:
+    statement = "SELECT pg_advisory_xact_lock_shared(16001204)" if shared else "SELECT pg_advisory_xact_lock(16001204)"
+    db.execute(text(statement))
 
 
 def snapshot(db: Session) -> dict:
-    db.execute(text("SELECT pg_advisory_xact_lock_shared(16001204)"))
+    lock_workspace(db, shared=True)
     collections: dict[str, list[dict]] = {collection: [] for collection in COLLECTIONS}
     blobs = {blob.id: blob for blob in db.scalars(select(Blob))}
     active_revisions = {}
@@ -230,7 +232,7 @@ def _restore_revisions(db: Session, grouped: dict[UUID, list[RevisionBackup]], n
         inserted: set[UUID] = set()
         while pending:
             row = next(item for item in pending.values() if item.supersedes_id is None or item.supersedes_id in inserted)
-            db.add(ArticleRevision(**row.model_dump()))
+            db.add(ArticleRevision(**row.model_dump(exclude={"bom_lines"})))
             db.flush()
             if row.snapshot is not None:
                 for doc in ArticleRead.model_validate(row.snapshot["article"]).documents:
@@ -248,6 +250,18 @@ def _restore_revisions(db: Session, grouped: dict[UUID, list[RevisionBackup]], n
             if restored != current.snapshot["article"]:
                 raise AppError(status_code=409, code="revision_restore_mismatch",
                                message="O artigo não corresponde à revisão aprovada na cópia.")
+
+    # Cross-article links can only be checked once all revision identities exist.
+    restored_boms = [row for key in new_ids for row in grouped[key] if row.bom_lines]
+    links = {line.child_revision_id for row in restored_boms for line in row.bom_lines if line.child_revision_id}
+    if links - set(db.scalars(select(ArticleRevision.id).where(ArticleRevision.id.in_(links)))):
+        raise bom.invalid("A cópia tem ligações a revisões inexistentes.")
+    for row in restored_boms:
+        bom.validate_tree(row.bom_lines)
+        bom.insert_lines(db, row.id, row.bom_lines)
+    db.flush()
+    for row in restored_boms:
+        bom.resolve(db, db.get(ArticleRevision, row.id), row.bom_lines)
 
 
 def _restore_legacy_snapshots(db: Session, rows: list[LegacySnapshotBackup]) -> None:
