@@ -2637,7 +2637,12 @@ def test_article_scopes_revisions_and_immutable_drawings(
         assert read_only.get(f"{api}/lacoste/assets/{legacy_doc}").content == legacy_pdf
         assert gt.put(f"{api}/lacoste/assets/{legacy_doc}",
                       headers={**headers, "X-File-Name": "substituicao.pdf"}, content=pdf).status_code == 409
-        approval = gt.post(path + f"/revisions/{initial[0]['id']}/approve", headers=headers)
+        bom_path = path + f"/revisions/{initial[0]['id']}/bom"
+        bom = gt.put(bom_path, headers=headers, json={"version": 0, "lines": [
+            {"id": str(uuid4()), "kind": "assembly", "name": "Corpo", "quantity": 1},
+        ]})
+        assert bom.status_code == 200
+        approval = gt.post(path + f"/revisions/{initial[0]['id']}/approve?bom_version=1", headers=headers)
         assert approval.status_code == 200
         assert approval.json()["approved_by"] == str(technical.id)
         assert approval.json()["snapshot"]["article"]["components"][0]["final_thickness"] == 12
@@ -2742,6 +2747,7 @@ def test_article_scopes_revisions_and_immutable_drawings(
             assert restored.status_code == 200, restored.text
             assert restored.json()["written"] == len(records)
             assert restore.get(path + "/revisions").json() == history
+            assert restore.get(bom_path).json() == bom.json()
             assert restore.get(historical).content == pdf
             historical_b = path + f"/revisions/{draft.json()['id']}/documents/{document_b_id}"
             assert restore.get(historical_b).content == pdf_b
@@ -2767,3 +2773,188 @@ def test_article_scopes_revisions_and_immutable_drawings(
             ))
         for client in (gt, read_only, root):
             client.close()
+
+
+def test_bom_revision_graph_and_atomic_replacement(auth_engine: Engine, auth_settings: Settings) -> None:
+    from app.modules.catalog.models import Article, ArticleRevision, BomLine
+    from app.modules.identity.permissions import RoleAssignment
+
+    password = uuid4().hex
+    technician = _seed_user(auth_engine, auth_settings, username="gt.bom", password=password)
+    viewer = _seed_user(auth_engine, auth_settings, username="leitor.bom", password=password)
+    project = "sintetico-022"
+    factory = create_session_factory(auth_engine)
+    with transactional_session(factory) as db:
+        db.add_all([
+            RoleAssignment(user_id=technician.id, role="technical", project="", pole="", sector=""),
+            RoleAssignment(user_id=viewer.id, role="viewer", project="", pole="", sector=""),
+            OperationalRecord(collection="lojas", id=project, data={"nome": project, "itens": []}),
+        ])
+    ids = []
+    app = create_app(auth_settings)
+    with TestClient(app) as gt, TestClient(app) as reader:
+        assert _invitation_login(gt, "gt.bom", password).is_success
+        assert _invitation_login(reader, "leitor.bom", password).is_success
+        headers = _invitation_headers(gt)
+
+        def create(name, scope=None):
+            article = gt.post("/api/v1/articles", headers=headers,
+                              json={"name": name, "reference": name, "project_id": scope}).json()
+            ids.append(UUID(article["id"]))
+            url = f"/api/v1/articles/{ids[-1]}/revisions"
+            return url + "/" + gt.get(url).json()[0]["id"]
+
+        def put(url, lines, version=0):
+            return gt.put(url + "/bom", json={"version": version, "lines": lines}, headers=headers)
+
+        def link(url, name, kind="assembly"):
+            return dict(id=str(uuid4()), child_revision_id=url.split("/")[-1], name=name,
+                        reference=name, kind=kind, quantity=1)
+
+        try:
+            root = create("Móvel")
+            screw = create("Parafuso")
+            private = create("Parafuso", project)
+            assert put(root, [link(screw, "Parafuso")]).status_code == 422
+            for key in (screw, private):
+                assert gt.post(key + "/approve", headers=headers).is_success
+            assert put(root, [link(private, "Parafuso")]).status_code == 422
+            body = dict(id=str(uuid4()), name="Corpo", kind="assembly", quantity=1)
+            drawer = dict(id=str(uuid4()), name="Gaveta", kind="assembly", quantity=1)
+            back = dict(id=str(uuid4()), name="Costa", kind="part", quantity=1, parent_id=body["id"],
+                        raw_length=620, cut_length=610, raw_thickness=12, material="MDF")
+            shared = link(screw, "Parafuso", "hardware")
+            lines = [body, back, dict(shared, parent_id=body["id"], quantity=2), drawer,
+                     dict(shared, id=str(uuid4()), parent_id=drawer["id"], quantity=4)]
+            for bad in (0, -1, 1.5, True, "2"):
+                assert put(root, [dict(body, quantity=bad)]).status_code == 422
+            for invalid in ([body, body], [back], [dict(body, parent_id=body["id"])],
+                            [dict(body, parent_id=drawer["id"]), dict(drawer, parent_id=body["id"])],
+                            [body, back, dict(drawer, parent_id=back["id"])], [dict(shared, name="Outro")]):
+                assert put(root, invalid).status_code == 422
+            assert reader.put(root + "/bom", headers=_invitation_headers(reader),
+                              json={"version": 0, "lines": lines}).status_code == 403
+            saved = put(root, lines)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["version"] == 1
+            with TestClient(app) as second:
+                assert _invitation_login(second, "gt.bom", password).is_success
+                stale = second.put(root + "/bom", json={"version": 0, "lines": []},
+                                   headers=_invitation_headers(second))
+                assert stale.status_code == 409
+            assert put(root, [back], 1).status_code == 422
+            assert gt.post(root + "/approve", headers=headers).status_code == 409
+            assert gt.post(root + "/approve?bom_version=1", headers=headers).is_success
+            assert put(root, [], 1).status_code == 409
+            assert reader.get(root + "/bom").json() == saved.json()
+            assert [row["quantity"] for row in saved.json()["lines"]] == [1, 1, 2, 1, 4]
+            assert saved.json()["lines"][1]["raw_length"] == 620
+            assert saved.json()["lines"][1]["cut_length"] == 610
+            assert saved.json()["lines"][0]["reference"] == ""
+
+            def draft(path):
+                url = path.rsplit("/", 1)[0]
+                return url + "/" + gt.post(url, headers=headers, json={"revision_code": "R1"}).json()["id"]
+
+            new_screw = draft(screw)
+            assert put(new_screw, [link(root, "Móvel")]).status_code == 422
+            assert gt.post(new_screw + "/approve", headers=headers).is_success
+            next_root = draft(root)
+            assert gt.get(next_root + "/bom").json()["lines"] == saved.json()["lines"]
+            assert put(next_root, [link(root, "Móvel")]).status_code == 422
+            changed = put(next_root, [drawer, body, dict(back, quantity=3), shared,
+                                      link(new_screw, "Parafuso", "hardware")])
+            assert len(changed.json()["branches"]) == 2
+            assert gt.post(next_root + "/approve?bom_version=1", headers=headers).is_success
+            assert gt.get(root + "/bom").json() == saved.json()
+            assert put(root, [], 1).status_code == 409
+            outer = create("Exterior")
+            nested = put(outer, [link(root, "Móvel")])
+            assert len(nested.json()["branches"]) == 2
+            assert nested.json()["branches"][root.split("/")[-1]]["lines"] == saved.json()["lines"]
+        finally:
+            with transactional_session(factory) as db:
+                owned = select(ArticleRevision.id).where(ArticleRevision.article_id.in_(ids))
+                db.execute(delete(BomLine).where(BomLine.revision_id.in_(owned)))
+                db.execute(delete(Article).where(Article.id.in_(ids)))
+                db.execute(delete(OperationalRecord).where(OperationalRecord.id == project))
+
+
+def test_bom_template_uses_cut_list_without_changing_approved_revision(
+    auth_engine: Engine, auth_settings: Settings,
+) -> None:
+    from app.modules.catalog.models import Article, ArticleRevision, BomLine
+    from app.modules.identity.permissions import RoleAssignment
+    from app.modules.lacoste.contract import internal_id
+
+    password = uuid4().hex
+    technician = _seed_user(auth_engine, auth_settings, username="gt.modelo", password=password)
+    viewer = _seed_user(auth_engine, auth_settings, username="leitor.modelo", password=password)
+    factory = create_session_factory(auth_engine)
+    with transactional_session(factory) as db:
+        db.add_all([
+            RoleAssignment(user_id=technician.id, role="technical", project="", pole="", sector=""),
+            RoleAssignment(user_id=viewer.id, role="viewer", project="", pole="", sector=""),
+        ])
+    key = "sim-022-modelo"
+    article_id = internal_id("article", key)
+    source_url = "/api/v1/lacoste/docs/artigos/" + key
+    path = f"/api/v1/articles/{article_id}/revisions"
+    cut_list = {
+        "ref": "SIM-022-MODELO", "nome": "Móvel fictício", "revisao": "01", "qtdMoveis": 2,
+        "codigos": [
+            {"uid": "costa", "peca": "SIM-COSTA", "qtd": "4", "placa": "MDF",
+             "cf": 284, "cc": 300, "lc": 85, "ec": 12, "acabamento": "Mate"},
+            {"uid": "parafuso", "peca": "SIM-PARAFUSO", "qtd": "3", "grupo": "Ferragem"},
+        ],
+    }
+    app = create_app(auth_settings)
+    with TestClient(app) as gt, TestClient(app) as reader:
+        assert _invitation_login(gt, "gt.modelo", password).is_success
+        assert _invitation_login(reader, "leitor.modelo", password).is_success
+        headers = _invitation_headers(gt)
+        try:
+            assert gt.put(source_url, headers=headers, json=cut_list).status_code == 204
+            revision_a = gt.get(path).json()[0]["id"]
+            original = path + f"/{revision_a}"
+            start = reader.get(original + "/bom").json()
+            assert start["version"] == 0 and start["template"] is True
+            coast, screw = start["lines"]
+            assert (coast["reference"], coast["quantity"], coast["material"], coast["finish"]) == (
+                "SIM-COSTA", 2, "MDF", "Mate",
+            )
+            assert coast["cut_length"] == 300 and coast["raw_length"] is None
+            assert screw["kind"] == "hardware" and screw["quantity"] is None
+            with transactional_session(factory) as db:
+                assert db.scalar(select(BomLine).where(BomLine.revision_id == UUID(revision_a))) is None
+
+            assert gt.post(original + "/approve", headers=headers).is_success
+            assert gt.put(original + "/bom", headers=headers,
+                          json={"version": 0, "lines": [coast]}).status_code == 409
+            assert reader.get(original + "/bom").json() == start
+            created = gt.post(path, headers=headers, json={"revision_code": "02"})
+            assert created.status_code == 201
+            draft = path + "/" + created.json()["id"]
+            assert gt.get(draft + "/bom").json() == start
+            assert gt.put(draft + "/bom", headers=headers,
+                          json={"version": 0, "lines": [coast, screw]}).status_code == 422
+            saved = gt.put(draft + "/bom", headers=headers,
+                           json={"version": 0, "lines": [coast, {**screw, "quantity": 2}]})
+            assert saved.status_code == 200 and saved.json()["template"] is False
+            assert gt.get(draft + "/bom").json() == saved.json()
+
+            assert gt.put(draft + "/bom", headers=headers,
+                          json={"version": 1, "lines": []}).is_success
+            assert gt.get(draft + "/bom").json() == {
+                "version": 2, "lines": [], "branches": {}, "template": False,
+            }
+            assert gt.post(draft + "/approve?bom_version=2", headers=headers).is_success
+            subsequent = gt.post(path, headers=headers, json={"revision_code": "03"})
+            copied = gt.get(path + "/" + subsequent.json()["id"] + "/bom").json()
+            assert copied["lines"] == [] and copied["template"] is False
+            assert reader.get(original + "/bom").json() == start
+        finally:
+            with transactional_session(factory) as db:
+                owned = select(ArticleRevision.id).where(ArticleRevision.article_id == article_id)
+                db.execute(delete(BomLine).where(BomLine.revision_id.in_(owned)))
+                db.execute(delete(Article).where(Article.id == article_id))

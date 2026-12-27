@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
+from app.modules.catalog import bom
 from app.modules.catalog.models import ArticleRevision, Blob, Document, LegacyArticleSnapshot, RevisionDocument
 from app.modules.catalog.schemas import RevisionRead
 from app.modules.catalog.storage import MAX_DRAWING_BYTES, collect_unused_files, drawing_media_type, historic_document, write_asset
@@ -95,10 +96,12 @@ def read_snapshot(request: Request, db: Session = Depends(get_db_session),
 def backup_snapshot(response: Response, db: Session = Depends(get_db_session)) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     snapshot = service.snapshot(db)
+    lines = bom.grouped_lines(db)
     return snapshot | {
         "project_type_settings": type_snapshot(db),
         "customer_settings": customer_snapshot(db),
         "revisions": [RevisionRead.model_validate(row).model_dump(mode="json")
+                      | {"bom_version": row.bom_version, "bom_lines": lines.get(row.id, [])}
                       for row in db.scalars(select(ArticleRevision))],
         "legacy_snapshots": [{"id": row.id, "article_id": row.article_id, "snapshot": row.snapshot}
                              for row in db.scalars(select(LegacyArticleSnapshot).where(

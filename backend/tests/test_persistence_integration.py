@@ -206,7 +206,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
 
     run_alembic("upgrade", "head")
     current_head = run_alembic("current")
-    assert "20261222_0017" in current_head
+    assert "20261223_0018" in current_head
 
     with pg_engine.connect() as conn:
         tables = {
@@ -318,7 +318,7 @@ def test_alembic_upgrade_downgrade_reupgrade_and_privilege_separation(
     run_alembic("upgrade", "20261218_0013")
     assert "20261218_0013" in run_alembic("current")
     run_alembic("upgrade", "head")
-    assert "20261222_0017" in run_alembic("current")
+    assert "20261223_0018" in run_alembic("current")
     with pg_engine.connect() as conn:
         assert conn.execute(text(
             "SELECT revision_code, status FROM catalog_article_revision WHERE article_id = :article_id"

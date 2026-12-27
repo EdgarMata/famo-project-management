@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.errors import AppError
+from app.modules.catalog.schemas import Occurrence
 from app.modules.lacoste.customers import Customers
 from app.modules.lacoste.project_types import ProjectTypes
 
@@ -58,6 +59,8 @@ class RevisionBackup(BaseModel):
     approved_by: UUID | None
     approved_at: datetime | None
     snapshot: dict | None
+    bom_version: int = Field(default=0, ge=0, le=2147483647)
+    bom_lines: list[Occurrence] = Field(default_factory=list)
 
 
 class LegacySnapshotBackup(BaseModel):

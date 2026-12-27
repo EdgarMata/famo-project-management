@@ -1,3 +1,4 @@
+import type { Bom } from '../lacoste/bom';
 import type { RoutingSettings } from '../lacoste/routingRules';
 import type { CustomerSettings, ProjectTypeSettings } from '../lacoste/platform';
 
@@ -233,8 +234,15 @@ export const listArticleRevisions = (id: string, signal: AbortSignal) =>
 export async function createArticleRevision(id: string, revisionCode: string): Promise<ArticleRevision> {
   return (await mutate('/articles/' + encodeURIComponent(id) + '/revisions', 'POST', { revision_code: revisionCode })).json();
 }
-export async function approveArticleRevision(id: string, revisionId: string): Promise<ArticleRevision> {
-  return (await mutate('/articles/' + encodeURIComponent(id) + '/revisions/' + encodeURIComponent(revisionId) + '/approve', 'POST')).json();
+const bomUrl = (id: string, revisionId: string) => '/articles/' + encodeURIComponent(id)
+  + '/revisions/' + encodeURIComponent(revisionId) + '/bom';
+export const loadBom = (id: string, revisionId: string, signal?: AbortSignal) =>
+  readJson<Bom>(bomUrl(id, revisionId), signal);
+export async function saveBom(id: string, revisionId: string, { version, lines }: Bom): Promise<Bom> {
+  return (await mutate(bomUrl(id, revisionId), 'PUT', { version, lines })).json();
+}
+export async function approveArticleRevision(id: string, revisionId: string, version: number): Promise<ArticleRevision> {
+  return (await mutate('/articles/' + encodeURIComponent(id) + '/revisions/' + encodeURIComponent(revisionId) + '/approve?bom_version=' + version, 'POST')).json();
 }
 export const revisionDocumentUrl = (articleId: string, revisionId: string, documentId: string) =>
   api + '/articles/' + encodeURIComponent(articleId) + '/revisions/' + encodeURIComponent(revisionId)

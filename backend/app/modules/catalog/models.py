@@ -156,6 +156,7 @@ class ArticleRevision(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     article_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article.id", ondelete="CASCADE"), index=True)
+    bom_version: Mapped[int] = mapped_column(server_default=text("0"))
     revision_code: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))
     supersedes_id: Mapped[UUID | None] = mapped_column(ForeignKey("catalog_article_revision.id"))
@@ -194,3 +195,36 @@ class LegacySnapshotDocument(Base):
     blob_id: Mapped[UUID] = mapped_column(
         ForeignKey("catalog_blob.id", ondelete="RESTRICT"), primary_key=True, index=True
     )
+
+
+class BomLine(Base):
+    """Occurrence IDs survive revision copies. Position orders the revision's flat list."""
+
+    __tablename__ = "catalog_bom_line"
+    __table_args__ = (
+        ForeignKeyConstraint(["revision_id", "parent_id"], ["catalog_bom_line.revision_id", "catalog_bom_line.id"],
+                             deferrable=True, initially="DEFERRED"),
+        UniqueConstraint("revision_id", "position"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint("kind IN ('assembly', 'part', 'hardware')", name="kind_known"),
+        CheckConstraint("id <> parent_id AND revision_id <> child_revision_id", name="no_self_link"),
+    )
+
+    revision_id: Mapped[UUID] = mapped_column(ForeignKey("catalog_article_revision.id", ondelete="CASCADE"),
+                                             primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int]
+    parent_id: Mapped[UUID | None]
+    child_revision_id: Mapped[UUID | None] = mapped_column(ForeignKey("catalog_article_revision.id"))
+    kind: Mapped[str] = mapped_column(String(12))
+    name: Mapped[str] = mapped_column(String(180))
+    reference: Mapped[str] = mapped_column(String(80))
+    material: Mapped[str] = mapped_column(String(140))
+    finish: Mapped[str] = mapped_column(String(140))
+    quantity: Mapped[int]
+    raw_length: Mapped[int | None]
+    raw_width: Mapped[int | None]
+    raw_thickness: Mapped[int | None]
+    cut_length: Mapped[int | None]
+    cut_width: Mapped[int | None]
+    cut_thickness: Mapped[int | None]

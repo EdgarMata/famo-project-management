@@ -13,10 +13,10 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.modules.catalog import drawings, revisions, service
+from app.modules.catalog import bom, drawings, revisions, service
 from app.modules.catalog.models import Article, ArticleRevision, Blob, Document, RevisionDocument
 from app.modules.catalog.schemas import (
-    ArticleCard, ArticleRead, ArticleWrite, DocumentRead, DrawingName, RevisionCreate, RevisionRead,
+    ArticleCard, ArticleRead, ArticleWrite, BomRead, BomWrite, DocumentRead, DrawingName, RevisionCreate, RevisionRead,
 )
 from app.modules.catalog.storage import MAX_DRAWING_BYTES
 from app.modules.identity.permissions import Access, forbidden
@@ -41,7 +41,7 @@ private_headers = {"Cache-Control": "private, no-store"}
 @router.get("", response_model=list[ArticleCard])
 def list_articles(response: Response, db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> list[ArticleCard]:
     response.headers.update(private_headers)
-    query = service.article_query().order_by(Article.reference)
+    query = service.article_query().order_by(Article.reference, Article.project_id.nullsfirst(), Article.id)
     allowed = access.catalogue_ids("work.read")
     articles = db.scalars(query if allowed is None else query.where(Article.id.in_(allowed)))
     result = []
@@ -255,13 +255,13 @@ def create_revision(article_id: UUID, fields: RevisionCreate, response: Response
 
 @router.post("/{article_id}/revisions/{revision_id}/approve", response_model=RevisionRead,
              dependencies=[Depends(require_csrf)])
-def approve_revision(article_id: UUID, revision_id: UUID, response: Response,
+def approve_revision(article_id: UUID, revision_id: UUID, response: Response, bom_version: int = 0,
                      db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> RevisionRead:
     response.headers.update(private_headers)
     if not access.global_action("revision.validate"):
         raise forbidden()
     visible_article(db, access, article_id)
-    return revision_read(revisions.approve(db, article_id, revision_id, access.user.id), access)
+    return revision_read(revisions.approve(db, article_id, revision_id, access.user.id, bom_version), access)
 
 
 @router.get("/{article_id}/revisions/{revision_id}/documents/{document_id}")
@@ -288,3 +288,25 @@ def get_revision_document(article_id: UUID, revision_id: UUID, document_id: UUID
         content_disposition_type="inline",
         headers={**private_headers, "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/{article_id}/revisions/{revision_id}/bom")
+def get_bom(article_id: UUID, revision_id: UUID, response: Response, db: Session = Depends(get_db_session),
+            access: Access = Depends(get_access)) -> BomRead:
+    response.headers.update(private_headers)
+    # Read the revision, its lines and any starting cut list as one view.
+    lock_workspace(db, shared=True)
+    article = visible_article(db, access, article_id)
+    revision = revisions.find_revision(db, article_id, revision_id)
+    return bom.read(db, revision, article)
+
+
+@router.put("/{article_id}/revisions/{revision_id}/bom", dependencies=[Depends(require_csrf)])
+def save_bom(article_id: UUID, revision_id: UUID, payload: BomWrite, response: Response,
+             db: Session = Depends(get_db_session), access: Access = Depends(get_access)) -> BomRead:
+    response.headers.update(private_headers)
+    if not access.global_action("library.bom"):
+        raise forbidden()
+    visible_article(db, access, article_id)
+    lock_workspace(db)
+    return bom.save(db, revisions.find_revision(db, article_id, revision_id), payload)

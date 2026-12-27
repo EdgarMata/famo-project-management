@@ -199,6 +199,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   const [navigationExpanded, setNavigationExpanded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hash, setHash] = useState(() => window.location.hash);
+  const bomGuard = useRef<(() => boolean) | null>(null);
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const mobileToggle = useRef<HTMLButtonElement>(null);
   const mobileMenu = useRef<HTMLDialogElement>(null);
@@ -299,7 +300,12 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   }, [markNotice]);
 
   useEffect(() => {
-    function navigate() {
+    function navigate(event: HashChangeEvent) {
+      if (bomGuard.current && !bomGuard.current()) {
+        window.history.replaceState(null, '', event.oldURL);
+        event.stopImmediatePropagation();
+        return;
+      }
       flushSync(() => {
         setHash(window.location.hash);
         setMarkSelection(null);
@@ -383,6 +389,7 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   }, []);
 
   async function endSession() {
+    if (bomGuard.current && !bomGuard.current()) return;
     setLoggingOut(true);
     setLogoutError(false);
     try {
@@ -425,7 +432,8 @@ export function LacosteWorkspace({ identity: initialIdentity, onLogout }: { iden
   } else if (page.kind === 'future') {
     pageTitle = futurePageTitles[page.area];
     content = page.area === 'biblioteca' && legacyView
-      ? <RevisionsPage workspaceId={new URLSearchParams(hash.split('?')[1]).get('artigo')}
+      ? <RevisionsPage key={hash} guardRef={bomGuard} workspaceId={new URLSearchParams(hash.split('?')[1]).get('artigo')}
+          canEditBom={identity.is_superadmin || hasGlobal('library.bom')}
           canEdit={identity.is_superadmin || hasGlobal('technical.edit')}
           canApprove={identity.is_superadmin || hasGlobal('revision.validate')} refresh={refreshSettings} />
       : page.area === 'lojas-zonas' && legacyView
